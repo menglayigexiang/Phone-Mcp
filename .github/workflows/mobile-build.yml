@@ -10,11 +10,11 @@ permissions:
   contents: read
 
 env:
-  QT_VERSION: '6.8.3'
+  QT_VERSION: '6.10.1'
   # Use the same SDK and NDK versions for package installation and CMake.
-  ANDROID_API_LEVEL: '35'
-  ANDROID_BUILD_TOOLS_VERSION: '35.0.0'
-  ANDROID_NDK_VERSION: '26.1.10909125'
+  ANDROID_API_LEVEL: '36'
+  ANDROID_BUILD_TOOLS_VERSION: '36.0.0'
+  ANDROID_NDK_VERSION: '27.2.12479018'
 
 jobs:
   android:
@@ -56,12 +56,59 @@ jobs:
             -DANDROID_NDK_ROOT="$ANDROID_HOME/ndk/${ANDROID_NDK_VERSION}" \
             -DQT_ANDROID_TARGET_SDK_VERSION="${ANDROID_API_LEVEL}"
           cmake --build build/android --target apk
+      - name: Verify 16 KB native library alignment
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          apks=(build/android/android-build*/build/outputs/apk/debug/*.apk)
+          if (( ${#apks[@]} == 0 )); then
+            echo "No debug APK found"
+            exit 1
+          fi
+          for apk in "${apks[@]}"; do
+            "$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS_VERSION/zipalign" -c -P 16 4 "$apk"
+            python3 - "$apk" <<'PY'
+          import struct
+          import sys
+          import zipfile
+
+          page_size = 16384
+          with zipfile.ZipFile(sys.argv[1]) as apk:
+              libraries = [
+                  name for name in apk.namelist()
+                  if name.startswith("lib/arm64-v8a/") and name.endswith(".so")
+              ]
+              if not libraries:
+                  sys.exit("APK contains no ARM64 native libraries")
+              failures = []
+              for name in libraries:
+                  data = apk.read(name)
+                  if data[:6] != b"\x7fELF\x02\x01":
+                      failures.append(f"{name}: expected little-endian ELF64")
+                      continue
+                  header_offset = struct.unpack_from("<Q", data, 32)[0]
+                  entry_size, entry_count = struct.unpack_from("<HH", data, 54)
+                  loads = []
+                  for index in range(entry_count):
+                      offset = header_offset + index * entry_size
+                      segment_type, _, file_offset, vaddr, _, _, _, alignment = (
+                          struct.unpack_from("<II6Q", data, offset)
+                      )
+                      if segment_type == 1:
+                          loads.append((file_offset, vaddr, alignment))
+                  if not loads or any(
+                      alignment < page_size or (file_offset - vaddr) % page_size
+                      for file_offset, vaddr, alignment in loads
+                  ):
+                      failures.append(f"{name}: PT_LOAD is not 16 KB aligned")
+              if failures:
+                  sys.exit("\n".join(failures))
+              print(f"Verified 16 KB ELF alignment for {len(libraries)} ARM64 libraries")
+          PY
+          done
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
           name: PhoneMcp-android-arm64-debug
           path: build/android/android-build*/build/outputs/apk/debug/*.apk
           if-no-files-found: error
-
-
-          

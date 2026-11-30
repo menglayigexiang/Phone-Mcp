@@ -19,6 +19,7 @@ qt_add_qml_module(PhoneMcp
 target_link_libraries(PhoneMcp PRIVATE Qt6::Quick Qt6::QuickControls2 Qt6::Network Qt6::HttpServer Qt6::Concurrent)
 
 if(ANDROID)
+    target_link_options(PhoneMcp PRIVATE "LINKER:-z,max-page-size=16384" "LINKER:-z,common-page-size=16384")
     set_target_properties(PhoneMcp PROPERTIES QT_ANDROID_PACKAGE_NAME com.phonemcp.app)
     set_target_properties(PhoneMcp PROPERTIES QT_ANDROID_PACKAGE_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/android")
 elseif(IOS)

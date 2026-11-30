@@ -67,12 +67,3 @@ QJsonObject SmsService::send(const QJsonObject &arguments)
         return error(QStringLiteral("recipient and body must be nonempty strings"));
     return callAndroid("send", {{"recipient", recipient}, {"body", body}});
 }
-
-void SmsService::requestPermissions()
-{
-#ifdef Q_OS_ANDROID
-    auto activity = QNativeInterface::QAndroidApplication::context();
-    QJniObject::callStaticMethod<void>("com/phonemcp/app/SmsBridge", "requestPermissions",
-                                       "(Landroid/app/Activity;)V", activity.object());
-#endif
-}

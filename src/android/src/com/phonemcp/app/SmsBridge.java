@@ -26,15 +26,10 @@ import java.util.concurrent.atomic.AtomicInteger;
 public final class SmsBridge {
     private SmsBridge() {}
 
-    public static void requestPermissions(Activity activity) {
+    public static void requestPermission(Activity activity, String permission) {
         activity.runOnUiThread(() -> {
-            ArrayList<String> missing = new ArrayList<>();
-            for (String permission : new String[]{Manifest.permission.READ_SMS, Manifest.permission.SEND_SMS}) {
-                if (activity.checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED)
-                    missing.add(permission);
-            }
-            if (!missing.isEmpty())
-                activity.requestPermissions(missing.toArray(new String[0]), 210);
+            if (activity.checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED)
+                activity.requestPermissions(new String[]{permission}, 210);
         });
     }
 

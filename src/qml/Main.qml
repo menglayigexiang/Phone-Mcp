@@ -1,4 +1,4 @@
-import QtQuick
+﻿import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
@@ -9,69 +9,26 @@ ApplicationWindow {
     visible: true
     title: "Phone MCP"
 
-    McpServer { id: server }
+    required property McpServer server
+    required property AppPermissions permissions
+    required property InteractionHistory history
 
-    ScrollView {
+    footer: TabBar {
+        id: navigation
+        TabButton { text: qsTr("服务") }
+        TabButton { text: qsTr("App 授权") }
+        TabButton { text: qsTr("交互记录") }
+    }
+
+    StackLayout {
         anchors.fill: parent
-        contentWidth: availableWidth
-
-        ColumnLayout {
-            width: parent.width
-            spacing: 12
-
-            Label {
-                Layout.topMargin: 24
-                Layout.leftMargin: 24
-                text: window.title
-                font.pixelSize: 28
-                font.bold: true
-            }
-
-            Label {
-                Layout.leftMargin: 24
-                text: server.running ? qsTr("服务运行中") : qsTr("服务已停止")
-            }
-
-            Button {
-                Layout.leftMargin: 24
-                text: server.running ? qsTr("停止服务") : qsTr("启动服务")
-                onClicked: {
-                    if (server.running)
-                        server.stop()
-                    else
-                        server.start()
-                }
-            }
-
-            Label {
-                Layout.fillWidth: true
-                Layout.leftMargin: 24
-                Layout.rightMargin: 24
-                visible: server.error.length > 0 || (server.running && server.addresses.length === 0)
-                wrapMode: Text.Wrap
-                text: server.error || qsTr("未找到局域网 IPv4 地址，请连接 Wi-Fi 后重新启动服务。")
-            }
-
-            McpAccessPanel {
-                Layout.fillWidth: true
-                Layout.leftMargin: 24
-                Layout.rightMargin: 24
-                mcpServer: server
-            }
-
-            Repeater {
-                model: server.addresses
-                delegate: TextField {
-                    required property string modelData
-                    Layout.fillWidth: true
-                    Layout.leftMargin: 24
-                    Layout.rightMargin: 24
-                    readOnly: true
-                    selectByMouse: true
-                    text: modelData
-                    Accessible.name: qsTr("MCP 连接地址")
-                }
-            }
+        currentIndex: navigation.currentIndex
+        ServicePage {
+            server: window.server
+            permissions: window.permissions
+            onAuthorizationRequested: navigation.currentIndex = 1
         }
+        AppAuthorizationPage { permissions: window.permissions }
+        InteractionHistoryPage { history: window.history }
     }
 }

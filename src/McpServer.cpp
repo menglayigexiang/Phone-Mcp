@@ -1,5 +1,8 @@
 #include "McpServer.h"
+#include "sms/SmsService.h"
 
+#include <QClipboard>
+#include <QFuture>
 #include <QGuiApplication>
 #include <QHttpServer>
 #include <QHttpServerRequest>
@@ -8,7 +11,10 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QNetworkInterface>
+#include <QRandomGenerator>
+#include <QSettings>
 #include <QTcpServer>
+#include <QtConcurrentRun>
 
 namespace {
 constexpr quint16 port = 8765;
@@ -31,11 +37,15 @@ QHttpServerResponse rpcError(const QJsonValue &id, int code, const QString &mess
     return rpcReply(id, "error", {{"code", code}, {"message", message}}, status);
 }
 
-QHttpServerResponse handleRequest(const QHttpServerRequest &request)
+QHttpServerResponse handleRequest(const QHttpServerRequest &request, const QString &token,
+                                  QFuture<QHttpServerResponse> &pending)
 {
     // Native MCP clients omit Origin. The app does not serve browser clients.
     if (request.headers().contains("Origin"))
         return QHttpServerResponse(Status::Forbidden);
+
+    if (request.value("Authorization") != "Bearer " + token.toLatin1())
+        return QHttpServerResponse(Status::Unauthorized);
 
     if (request.method() != QHttpServerRequest::Method::Post) {
         QHttpServerResponse response(Status::MethodNotAllowed);
@@ -86,10 +96,49 @@ QHttpServerResponse handleRequest(const QHttpServerRequest &request)
                                  {"additionalProperties", false}};
         const QJsonObject tool{{"name", "ping"}, {"description", "Check whether Phone MCP is reachable."},
                                {"inputSchema", schema}};
-        return rpcReply(id, "result", {{"tools", QJsonArray{tool}}});
+        QJsonArray tools{tool};
+#ifdef Q_OS_ANDROID
+        tools.append(QJsonObject{
+            {"name", "sms_list"}, {"description", "Read incoming SMS from the Android inbox."},
+            {"inputSchema", QJsonObject{
+                {"type", "object"},
+                {"properties", QJsonObject{
+                    {"sender", QJsonObject{{"type", "string"}, {"description", "Exact sender match"}}},
+                    {"from", QJsonObject{{"type", "string"}, {"format", "date-time"}}},
+                    {"to", QJsonObject{{"type", "string"}, {"format", "date-time"}}},
+                    {"limit", QJsonObject{{"type", "integer"}, {"minimum", 1}, {"maximum", 100}, {"default", 20}}}}},
+                {"additionalProperties", false}}}});
+        tools.append(QJsonObject{
+            {"name", "sms_send"}, {"description", "Send an SMS and wait for Android's send result."},
+            {"inputSchema", QJsonObject{
+                {"type", "object"},
+                {"properties", QJsonObject{
+                    {"recipient", QJsonObject{{"type", "string"}}},
+                    {"body", QJsonObject{{"type", "string"}}}}},
+                {"required", QJsonArray{"recipient", "body"}},
+                {"additionalProperties", false}}}});
+#endif
+        return rpcReply(id, "result", {{"tools", tools}});
     }
     if (method == "tools/call") {
         const auto arguments = params.value("arguments");
+#ifdef Q_OS_ANDROID
+        const auto name = params.value("name").toString();
+        if (name == "sms_list" || name == "sms_send") {
+            if (!arguments.isUndefined() && !arguments.isObject())
+                return rpcError(id, -32602, "Expected a JSON arguments object");
+            pending = QtConcurrent::run([id, name, args = arguments.toObject()] {
+                const auto result = name == "sms_list" ? SmsService::list(args) : SmsService::send(args);
+                const auto json = QString::fromUtf8(QJsonDocument(result).toJson(QJsonDocument::Compact));
+                return rpcReply(id, "result", {
+                    {"content", QJsonArray{QJsonObject{{"type", "text"}, {"text", json}}}},
+                    {"structuredContent", result},
+                    {"isError", result.value("status") != "success"}
+                });
+            });
+            return QHttpServerResponse(Status::Accepted);
+        }
+#endif
         if (params.value("name") != "ping"
             || (!arguments.isUndefined() && (!arguments.isObject() || !arguments.toObject().isEmpty()))) {
             return rpcError(id, -32602, "Expected the ping tool without arguments");
@@ -104,6 +153,10 @@ QHttpServerResponse handleRequest(const QHttpServerRequest &request)
 
 McpServer::McpServer(QObject *parent) : QObject(parent)
 {
+    m_accessToken = QSettings("PhoneMcp", "PhoneMcp").value("mcp/accessToken").toString();
+    if (m_accessToken.isEmpty())
+        resetAccessToken();
+
     connect(qGuiApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
         if (state == Qt::ApplicationHidden || state == Qt::ApplicationSuspended)
             stop();
@@ -115,6 +168,27 @@ McpServer::~McpServer() = default;
 bool McpServer::running() const { return m_server != nullptr; }
 QStringList McpServer::addresses() const { return m_addresses; }
 QString McpServer::error() const { return m_error; }
+QString McpServer::accessToken() const { return m_accessToken; }
+
+void McpServer::resetAccessToken()
+{
+    quint32 randomWords[8];
+    QRandomGenerator::system()->fillRange(randomWords);
+    m_accessToken = QString::fromLatin1(
+        QByteArray(reinterpret_cast<const char *>(randomWords), sizeof(randomWords)).toHex());
+    QSettings("PhoneMcp", "PhoneMcp").setValue("mcp/accessToken", m_accessToken);
+    emit accessTokenChanged();
+}
+
+void McpServer::copyAccessToken() const
+{
+    QGuiApplication::clipboard()->setText(m_accessToken);
+}
+
+void McpServer::requestSmsPermissions()
+{
+    SmsService::requestPermissions();
+}
 
 void McpServer::start()
 {
@@ -128,7 +202,11 @@ void McpServer::start()
         emit stateChanged();
         return;
     }
-    if (!server->route("/mcp", &handleRequest) || !server->bind(listener.get())) {
+    if (!server->route("/mcp", this, [this](const QHttpServerRequest &request) {
+            QFuture<QHttpServerResponse> pending;
+            auto response = handleRequest(request, m_accessToken, pending);
+            return pending.isValid() ? pending : QtFuture::makeReadyValueFuture(std::move(response));
+        }) || !server->bind(listener.get())) {
         m_error = tr("无法注册 MCP 服务。");
         emit stateChanged();
         return;

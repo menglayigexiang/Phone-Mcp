@@ -52,6 +52,13 @@ ApplicationWindow {
                 text: server.error || qsTr("未找到局域网 IPv4 地址，请连接 Wi-Fi 后重新启动服务。")
             }
 
+            McpAccessPanel {
+                Layout.fillWidth: true
+                Layout.leftMargin: 24
+                Layout.rightMargin: 24
+                mcpServer: server
+            }
+
             Repeater {
                 model: server.addresses
                 delegate: TextField {

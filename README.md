@@ -35,6 +35,15 @@ xcrun simctl launch booted com.phonemcp.app
 
 真机验收时，先用错误令牌验证 HTTP 401，再用正确令牌调用工具列表。重置令牌后核对旧令牌被拒绝。用测试短信验证筛选，向自己控制的号码发送测试短信，并比对系统回报和接收端结果。
 
+## Android 拍照和音频工具
+
+首次安装的 MCP 初始密钥为 `123456`。已有安装读取此前保存的密钥，App 内的重置操作会生成随机密钥。
+
+- `camera_capture` 接收可选的 `facing`（`back` 或 `front`，默认 `back`）。首次使用时在手机上授权。成功时，MCP 的 `content` 返回一条 `type: image`、`mimeType: image/jpeg` 的结果，`data` 为照片的 Base64。
+- `audio_play` 接收 `format`（`mp3`、`wav` 或 `m4a`）和 `data`（音频文件的 Base64 原文，无 Data URL 前缀）。解码后的文件大小上限为 8 MiB。App 同时播放一条音频，音频数据仅保存在内存中。
+- `audio_status` 查询状态。常见状态包括 `loading`、`playing`、`finished`、`stopped` 和 `failed`。
+- `audio_stop` 停止播放。播放结束、手动停止、播放失败或 MCP 服务停止时，App 都会释放已上传的音频数据。
+
 ## 源码和构建
 
 应用工程统一放在 `src`，包括 C++ 源码、`qml` 界面和 `ios` 打包配置。通过 Qt Creator 打开 `src/CMakeLists.txt`，选择 Qt 6.8 或更高版本的 Android 或 iOS Kit。Qt 安装需包含 Qt Quick、Qt Quick Controls 和 Qt HTTP Server。

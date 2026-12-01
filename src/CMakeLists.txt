@@ -22,6 +22,7 @@ target_include_directories(PhoneMcp PRIVATE
 )
 set(phone_mcp_qml_files
     qml/Main.qml
+    qml/ExitConfirmationDialog.qml
     qml/McpAccessPanel.qml
     qml/ServicePage.qml
     feature-status/FeatureStatusPage.qml

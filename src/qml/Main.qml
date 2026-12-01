@@ -13,6 +13,38 @@ ApplicationWindow {
     required property AppPermissions permissions
     required property InteractionHistory history
     required property FeatureStatus featureStatus
+    property bool exitConfirmed: false
+
+    function handleBack() {
+        if (exitConfirmation.visible)
+            exitConfirmation.reject()
+        else if (navigation.currentIndex === 3 && interactionHistory.depth > 1)
+            interactionHistory.pop()
+        else
+            exitConfirmation.open()
+    }
+
+    onClosing: function(close) {
+        if (Qt.platform.os === "android" && !exitConfirmed) {
+            close.accepted = false
+            handleBack()
+        }
+    }
+
+    Shortcut {
+        sequence: "Back"
+        enabled: Qt.platform.os === "android"
+        autoRepeat: false
+        onActivated: window.handleBack()
+    }
+
+    ExitConfirmationDialog {
+        id: exitConfirmation
+        onAccepted: {
+            window.exitConfirmed = true
+            window.close()
+        }
+    }
 
     footer: TabBar {
         id: navigation
@@ -35,6 +67,9 @@ ApplicationWindow {
             onAuthorizationRequested: navigation.currentIndex = 2
         }
         AppAuthorizationPage { permissions: window.permissions }
-        InteractionHistoryPage { history: window.history }
+        InteractionHistoryPage {
+            id: interactionHistory
+            history: window.history
+        }
     }
 }

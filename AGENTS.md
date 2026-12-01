@@ -8,10 +8,12 @@
 - 新增 MCP 工具时，将工具逻辑放在所属功能模块中。MCP 服务负责协议处理和调用分发，通过模块接口调用工具。
 - 交付前逐项核对每个新增功能的所属模块、调用入口和依赖方向。模块可以由普通 C++ 类和 QML 组件组成，按实际需要选择 CMake target 或插件。
 
-# 指定电脑使用 GitHub Actions 构建
+# 指定电脑使用本机 Docker 构建 Android APK
 
-- 执行项目构建前，检查 Windows 主机名 `$env:COMPUTERNAME`。当主机名为 `DESKTOP-8CBP15V` 时，本项目统一通过 GitHub Actions 构建。Android APK 使用 `.github/workflows/mobile-build.yml` 中的 `Build Android APK` 工作流。
-- 验证当前改动时，核对 Actions 运行对应的提交 SHA。工作流涉及推送时，按已有授权流程执行。
+- 执行 Android APK 构建前，检查 Windows 主机名 `$env:COMPUTERNAME`。当主机名为 `DESKTOP-8CBP15V` 时，从本机发起的 Android APK 构建统一使用本机 Docker。
+- 容器默认从 GitHub 拉取 `main`，也可指定分支或提交 SHA。APK 输出到本机 `build/docker-apk/<提交短 SHA>/`。验证时核对容器实际检出的完整 SHA。
+- 从仓库根目录运行 `.\tools\docker-android\Build-Android.ps1`。用 `-Ref` 指定版本，用 `-RebuildImage` 手动重建镜像。首次运行自动创建镜像，每次构建结束后删除容器，保留镜像和 Gradle 缓存卷。
+- 保留 `.github/workflows/mobile-build.yml` 的云端构建能力。涉及推送时，按已有授权流程执行。
 
 ## 文字 UI 设计图
 

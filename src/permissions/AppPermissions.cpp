@@ -51,7 +51,7 @@ bool AppPermissions::granted(const QString &key) const
     const auto context = QNativeInterface::QAndroidApplication::context();
     const auto permission = QJniObject::fromString(QStringLiteral("android.permission.") + key);
     return context.isValid() && context.callMethod<jint>(
-        "checkSelfPermission", "(Ljava/lang/String;)I", permission.object()) == 0;
+        "checkSelfPermission", permission.object<jstring>()) == 0;
 #else
     Q_UNUSED(key);
     return false;

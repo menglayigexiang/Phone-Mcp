@@ -7,7 +7,13 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 find_package(Qt6 6.8 REQUIRED COMPONENTS Quick QuickControls2 Network HttpServer Concurrent)
 qt_standard_project_setup(REQUIRES 6.8)
 
-qt_add_executable(PhoneMcp main.cpp sms/SmsService.h sms/SmsService.cpp)
+qt_add_executable(PhoneMcp
+    main.cpp
+    features/Tool.cpp
+    camera/CameraTools.cpp
+    sms/SmsTools.cpp
+    audio/AudioTools.cpp
+)
 target_include_directories(PhoneMcp PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}"
     "${CMAKE_CURRENT_SOURCE_DIR}/permissions"
@@ -43,6 +49,9 @@ target_link_libraries(PhoneMcp PRIVATE Qt6::Quick Qt6::QuickControls2 Qt6::Netwo
 if(ANDROID)
     find_package(Qt6 6.8 REQUIRED COMPONENTS CorePrivate Multimedia)
     target_sources(PhoneMcp PRIVATE
+        audio/AudioClient.cpp
+        camera/CameraChannel.cpp
+        sms/SmsService.cpp
         background/AndroidServiceLink.h
         background/AndroidServiceLink.cpp
         audio/AudioService.h

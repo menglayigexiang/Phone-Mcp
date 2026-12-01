@@ -1,11 +1,10 @@
 #pragma once
 
-#include "camera/CameraService.h"
+#include <QJsonObject>
 
 #include <QElapsedTimer>
 #include <QLocalServer>
 #include <QLocalSocket>
-#include <QPointer>
 #include <QTimer>
 
 /// Private app-sandbox channel between the window and the independently hosted listener.
@@ -16,7 +15,7 @@ class AndroidServiceLink : public QObject
 public:
     explicit AndroidServiceLink(QObject *parent = nullptr);
     /// Attach the UI on resume and detach on hide. Auto-start exactly once on first activation.
-    void attachWindow(CameraService &camera);
+    void attachWindow();
     void start();
     void stop();
     bool running() const { return m_running; }
@@ -27,28 +26,27 @@ public:
     bool host();
     void publish(bool listening, const QStringList &addresses, const QString &error);
     bool hasVisibleWindow() const;
-    QFuture<CameraService::Result> capture(const QString &facing);
-    void cancelCapture();
+    QList<QLocalSocket *> peers() const;
+    bool send(QLocalSocket *peer, const QJsonObject &message);
+    void reply(quint64 connection, const QJsonObject &message);
 
 signals:
     void changed();
+    void peerMessage(QLocalSocket *peer, const QJsonObject &message);
+    void peerDisconnected(QLocalSocket *peer);
+    void windowMessage(const QJsonObject &message, quint64 connection);
+    void windowDisconnected();
 
 private:
     void reconnect();
     void readSnapshot();
-    void readCameraReply(QLocalSocket *peer);
-    void finishCapture(CameraService::Result result);
     QByteArray snapshot() const;
     void update(bool running, const QStringList &addresses, const QString &error);
     static bool setAndroidRunning(bool running);
     QLocalServer m_host;
     QLocalSocket m_client;
     QTimer m_retry;
-    QTimer m_captureTimeout;
-    std::unique_ptr<QPromise<CameraService::Result>> m_capture;
-    QPointer<QLocalSocket> m_capturePeer;
-    quint64 m_captureSequence = 0;
-    CameraService *m_windowCamera = nullptr;
+    quint64 m_connection = 0;
     QElapsedTimer m_launch;
     QString m_path;
     bool m_running = false;

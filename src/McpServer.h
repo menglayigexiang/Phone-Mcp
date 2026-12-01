@@ -1,5 +1,7 @@
 #pragma once
 
+#include "features/Tool.h"
+
 #include <QObject>
 #include "device-settings/DeviceSettings.h"
 #include <QStringList>
@@ -12,7 +14,6 @@ class AppPermissions;
 class InteractionHistory;
 #ifdef Q_OS_ANDROID
 class AndroidServiceLink;
-class AudioService;
 #endif
 
 class McpServer : public QObject
@@ -28,11 +29,11 @@ class McpServer : public QObject
 
 public:
 #ifdef Q_OS_ANDROID
-    /// With audio this object serves HTTP; otherwise it mirrors the service in QML.
-    McpServer(AppPermissions &permissions, InteractionHistory &history, AndroidServiceLink &link,
-              AudioService *audio = nullptr, QObject *parent = nullptr);
+    /// The window mirrors the independent Android MCP service.
+    McpServer(AppPermissions &permissions, InteractionHistory &history, const ToolList &tools,
+              AndroidServiceLink &link, bool mirror, QObject *parent = nullptr);
 #else
-    McpServer(AppPermissions &permissions, InteractionHistory &history, QObject *parent = nullptr);
+    McpServer(AppPermissions &permissions, InteractionHistory &history, const ToolList &tools, QObject *parent = nullptr);
 #endif
     ~McpServer() override;
 
@@ -59,9 +60,10 @@ signals:
 private:
     AppPermissions &m_permissions;
     InteractionHistory &m_history;
+    const ToolList &m_tools;
 #ifdef Q_OS_ANDROID
     AndroidServiceLink &m_link;
-    AudioService *m_audio;
+    bool m_mirror;
 #endif
     std::unique_ptr<QHttpServer> m_server;
     QStringList m_addresses;

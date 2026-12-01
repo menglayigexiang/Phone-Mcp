@@ -2,12 +2,10 @@
 #include "config-export/CcSwitchConfig.h"
 #include "history/InteractionHistory.h"
 #include "permissions/AppPermissions.h"
-#include "sms/SmsService.h"
+#include "features/Tool.h"
 
 #ifdef Q_OS_ANDROID
-#include "audio/AudioService.h"
 #include "background/AndroidServiceLink.h"
-#include "camera/CameraService.h"
 #endif
 
 #include <QClipboard>
@@ -22,7 +20,9 @@
 #include <QJsonObject>
 #include <QNetworkInterface>
 #include <QTcpServer>
-#include <QtConcurrentRun>
+#include <QTimer>
+#include <QFutureWatcher>
+#include <QPromise>
 #include <optional>
 
 namespace {
@@ -47,40 +47,21 @@ QHttpServerResponse rpcError(const QJsonValue &id, int code, const QString &mess
     return rpcReply(id, "error", {{"code", code}, {"message", message}}, status);
 }
 
-#ifdef Q_OS_ANDROID
-QHttpServerResponse textToolResult(const QJsonValue &id, const QJsonObject &result, bool isError)
-{
-    const auto json = QString::fromUtf8(QJsonDocument(result).toJson(QJsonDocument::Compact));
-    return rpcReply(id, "result", {
-        {"content", QJsonArray{QJsonObject{{"type", "text"}, {"text", json}}}},
-        {"structuredContent", result},
-        {"isError", isError}
-    });
-}
+QJsonObject historyEntry(const QHttpServerRequest &request, QJsonObject message, const ToolList &tools);
 
-QJsonObject toolDefinition(const QString &name, const QString &description,
-                           const QJsonObject &properties = {}, const QJsonArray &required = {})
+const Tool *findTool(const ToolList &tools, const QString &name)
 {
-    QJsonObject schema{{"type", "object"}, {"properties", properties}, {"additionalProperties", false}};
-    if (!required.isEmpty())
-        schema.insert("required", required);
-    return {{"name", name}, {"description", description}, {"inputSchema", schema}};
+    for (const auto &tool : tools)
+        if (tool.name() == name)
+            return &tool;
+    return nullptr;
 }
-#endif
-
-QJsonObject historyEntry(const QHttpServerRequest &request, QJsonObject message);
 
 QHttpServerResponse handleRequest(const QHttpServerRequest &request, const DeviceSettings &settings,
                                   std::optional<QFuture<QHttpServerResponse>> &pending, QJsonObject &entry,
-                                  const AppPermissions &permissions
-#ifdef Q_OS_ANDROID
-                                  , AndroidServiceLink &link, AudioService &audio, bool visible
-#endif
-                                  )
+                                  const AppPermissions &permissions, const ToolList &tools,
+                                  bool visible, QObject *context)
 {
-#ifndef Q_OS_ANDROID
-    Q_UNUSED(permissions);
-#endif
     // Native MCP clients omit Origin. The app does not serve browser clients.
     if (request.headers().contains("Origin"))
         return QHttpServerResponse(Status::Forbidden);
@@ -105,7 +86,8 @@ QHttpServerResponse handleRequest(const QHttpServerRequest &request, const Devic
         return QHttpServerResponse(Status::UnsupportedMediaType);
 
 #ifdef Q_OS_ANDROID
-    if (request.body().size() > AudioService::maxBase64Length + 64 * 1024)
+    constexpr qsizetype requestLimit = 4 * ((8 * 1024 * 1024 + 2) / 3) + 64 * 1024;
+    if (request.body().size() > requestLimit)
         return rpcError(QJsonValue::Null, -32602, "Request body is too large", Status::PayloadTooLarge);
 #endif
 
@@ -122,7 +104,7 @@ QHttpServerResponse handleRequest(const QHttpServerRequest &request, const Devic
         || (!id.isUndefined() && !id.isDouble() && !id.isString())) {
         return rpcError(nullId, -32600, "Invalid Request", Status::BadRequest);
     }
-    entry = historyEntry(request, message);
+    entry = historyEntry(request, message, tools);
     if (id.isUndefined())
         return QHttpServerResponse(Status::Accepted);
 
@@ -142,111 +124,72 @@ QHttpServerResponse handleRequest(const QHttpServerRequest &request, const Devic
     if (method == "ping")
         return rpcReply(id, "result", {});
     if (method == "tools/list") {
-        const QJsonObject schema{{"type", "object"}, {"properties", QJsonObject{}},
-                                 {"additionalProperties", false}};
-        const QJsonObject tool{{"name", "ping"}, {"description", "Check whether Phone MCP is reachable."},
-                               {"inputSchema", schema}};
-        QJsonArray tools{tool};
-#ifdef Q_OS_ANDROID
-        if (visible && permissions.missingPermission("camera_capture").isEmpty()) {
-            tools.append(toolDefinition("camera_capture", "Take a photo and return it as a JPEG image.", {
-                {"facing", QJsonObject{{"type", "string"}, {"enum", QJsonArray{"front", "back"}}, {"default", "back"}}}
-            }));
+        QJsonArray available;
+        for (const auto &tool : tools) {
+            if (!tool.run || (!tool.windowRequiredMessage.isEmpty() && !visible)
+                || !permissions.missingPermission(tool).isEmpty())
+                continue;
+            auto definition = tool.definition;
+            definition.insert("description", settings.name() + QStringLiteral(" · ")
+                              + definition.value("description").toString());
+            available.append(definition);
         }
-        tools.append(toolDefinition("audio_play", "Play Base64-encoded audio on the phone. The upload is discarded when playback ends.", {
-            {"format", QJsonObject{{"type", "string"}, {"enum", QJsonArray{"mp3", "wav", "m4a"}}}},
-            {"data", QJsonObject{{"type", "string"}, {"description", "Raw Base64, up to 8 MiB decoded."},
-                                 {"maxLength", AudioService::maxBase64Length}}}
-        }, {"format", "data"}));
-        tools.append(toolDefinition("audio_stop", "Stop playback and discard the uploaded audio."));
-        tools.append(toolDefinition("audio_status", "Get the phone's audio playback state."));
-        if (permissions.missingPermission("sms_list").isEmpty()) {
-            tools.append(QJsonObject{
-                {"name", "sms_list"}, {"description", "Read incoming SMS from the Android inbox."},
-                {"inputSchema", QJsonObject{
-                    {"type", "object"},
-                    {"properties", QJsonObject{
-                        {"sender", QJsonObject{{"type", "string"}, {"description", "Exact sender match"}}},
-                        {"from", QJsonObject{{"type", "string"}, {"format", "date-time"}}},
-                        {"to", QJsonObject{{"type", "string"}, {"format", "date-time"}}},
-                        {"limit", QJsonObject{{"type", "integer"}, {"minimum", 1}, {"maximum", 100}, {"default", 20}}}}},
-                    {"additionalProperties", false}}}});
-        }
-        if (permissions.missingPermission("sms_send").isEmpty()) {
-            tools.append(QJsonObject{
-                {"name", "sms_send"}, {"description", "Send an SMS and wait for Android's send result."},
-                {"inputSchema", QJsonObject{
-                    {"type", "object"},
-                    {"properties", QJsonObject{
-                        {"recipient", QJsonObject{{"type", "string"}}},
-                        {"body", QJsonObject{{"type", "string"}}}}},
-                    {"required", QJsonArray{"recipient", "body"}},
-                    {"additionalProperties", false}}}});
-        }
-#endif
-        for (qsizetype i = 0; i < tools.size(); ++i) {
-            auto item = tools.at(i).toObject();
-            item.insert("description", settings.name() + QStringLiteral(" · ") + item.value("description").toString());
-            tools.replace(i, item);
-        }
-        return rpcReply(id, "result", {{"tools", tools}});
+        return rpcReply(id, "result", {{"tools", available}});
     }
     if (method == "tools/call") {
         const auto arguments = params.value("arguments");
-#ifdef Q_OS_ANDROID
         const auto name = params.value("name").toString();
-        // Android camera access is foreground-only. Recheck even for a cached tool list.
-        if (!visible && name == "camera_capture")
-            return rpcError(id, missingPermissionCode, QObject::tr("请先在手机上打开应用窗口再使用相机。"));
-        const auto missing = permissions.missingPermission(name);
+        const auto *tool = findTool(tools, name);
+        if (!tool || !tool->run)
+            return rpcError(id, -32602, "Expected the ping tool without arguments");
+        if (!tool->windowRequiredMessage.isEmpty() && !visible)
+            return rpcError(id, missingPermissionCode, tool->windowRequiredMessage);
+        const auto missing = permissions.missingPermission(*tool);
         if (!missing.isEmpty())
             return rpcError(id, missingPermissionCode, missing);
-        if (!arguments.isUndefined() && !arguments.isObject())
-            return rpcError(id, -32602, "Expected a JSON arguments object");
-        const auto args = arguments.toObject();
-        if (name == "camera_capture") {
-            const auto facing = args.value("facing");
-            if ((!args.isEmpty() && (args.size() != 1 || facing.isUndefined()))
-                || (!facing.isUndefined() && facing != "front" && facing != "back")) {
-                return rpcError(id, -32602, "Expected optional facing: front or back");
-            }
-            pending = link.capture(facing.toString("back")).then([id](const CameraService::Result &photo) {
-                if (!photo.error.isEmpty())
-                    return textToolResult(id, {{"error", photo.error}}, true);
-                return rpcReply(id, "result", {{"content", QJsonArray{QJsonObject{
-                    {"type", "image"}, {"mimeType", "image/jpeg"},
-                    {"data", QString::fromLatin1(photo.jpeg.toBase64())}
-                }}}});
-            });
-            return QHttpServerResponse(Status::Accepted);
+        if (!arguments.isUndefined() && !arguments.isObject()) {
+            return rpcError(id, -32602, name == "ping" ? "Expected the ping tool without arguments"
+                                                        : "Expected a JSON arguments object");
         }
-        if (name == "audio_play") {
-            if (args.size() != 2 || !args.value("format").isString() || !args.value("data").isString())
-                return rpcError(id, -32602, "Expected string arguments format and data");
-            const auto result = audio.play(args.value("format").toString(), args.value("data").toString());
-            return textToolResult(id, result, result.contains("error"));
-        }
-        if (name == "audio_stop" || name == "audio_status") {
-            if (!args.isEmpty())
-                return rpcError(id, -32602, "Expected no arguments");
-            const auto result = name == "audio_stop" ? audio.stop() : audio.status();
-            return textToolResult(id, result, false);
-        }
-        if (name == "sms_list" || name == "sms_send") {
-            pending = QtConcurrent::run([id, name, args] {
-                const auto result = name == "sms_list" ? SmsService::list(args) : SmsService::send(args);
-                return textToolResult(id, result, result.value("status") != "success");
-            });
-            return QHttpServerResponse(Status::Accepted);
-        }
-#endif
-        if (params.value("name") != "ping"
-            || (!arguments.isUndefined() && (!arguments.isObject() || !arguments.toObject().isEmpty()))) {
-            return rpcError(id, -32602, "Expected the ping tool without arguments");
-        }
-        return rpcReply(id, "result", {
-            {"content", QJsonArray{QJsonObject{{"type", "text"}, {"text", "pong"}}}}
+
+        auto result = std::make_shared<QPromise<QHttpServerResponse>>();
+        result->start();
+        pending = result->future();
+        auto *watcher = new QFutureWatcher<ToolResult>(context);
+        auto *deadline = new QTimer(watcher);
+        deadline->setSingleShot(true);
+        const auto finish = [result, watcher, deadline](QHttpServerResponse response) {
+            if (result->future().isFinished())
+                return;
+            deadline->stop();
+            result->addResult(std::move(response));
+            result->finish();
+            watcher->deleteLater();
+        };
+        QObject::connect(deadline, &QTimer::timeout, watcher, [id, finish] {
+            finish(rpcReply(id, "result", ToolResult::text({{"error", "Tool did not respond in time."}}, true).payload));
         });
+        QObject::connect(watcher, &QFutureWatcher<ToolResult>::finished, watcher, [id, watcher, finish] {
+            try {
+                if (watcher->future().resultCount() > 0) {
+                    const auto reply = watcher->result();
+                    finish(reply.invalidArguments.isEmpty()
+                        ? rpcReply(id, "result", reply.payload)
+                        : rpcError(id, -32602, reply.invalidArguments));
+                    return;
+                }
+            } catch (...) {
+                // The feature failed while producing its result.
+            }
+            finish(rpcReply(id, "result", ToolResult::text({{"error", "Tool execution failed."}}, true).payload));
+        });
+        try {
+            watcher->setFuture(tool->run(arguments.toObject()));
+            deadline->start(25000);
+        } catch (...) {
+            finish(rpcReply(id, "result", ToolResult::text({{"error", "Tool execution failed."}}, true).payload));
+        }
+        return QHttpServerResponse(Status::Accepted);
     }
     return rpcError(id, -32601, "Method not found");
 }
@@ -257,19 +200,16 @@ QJsonObject mediaSummary(const QString &type, const QString &encoding, QStringVi
             {"bytes", qMax(qsizetype(0), base64.size() * 3 / 4 - padding)}};
 }
 
-QJsonObject historyEntry(const QHttpServerRequest &request, QJsonObject message)
+QJsonObject historyEntry(const QHttpServerRequest &request, QJsonObject message, const ToolList &tools)
 {
     const auto method = message.value("method").toString();
     auto params = message.value("params").toObject();
     const auto tool = method == "tools/call" ? params.value("name").toString() : QString{};
-    if (tool == "audio_play") {
+    if (const auto *feature = findTool(tools, tool); feature && feature->summarizeArguments) {
         auto args = params.value("arguments").toObject();
-        if (args.value("data").isString()) {
-            const auto base64 = args.value("data").toString();
-            args.insert("data", mediaSummary(QStringLiteral("audio"), args.value("format").toString(), base64));
-            params.insert("arguments", args);
-            message.insert("params", params);
-        }
+        feature->summarizeArguments(args);
+        params.insert("arguments", args);
+        message.insert("params", params);
     }
     return {{"time", QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},
             {"source", request.remoteAddress().toString()}, {"method", method},
@@ -311,15 +251,15 @@ void completeHistory(InteractionHistory &history, QJsonObject entry, const QHttp
 
 #ifdef Q_OS_ANDROID
 McpServer::McpServer(AppPermissions &permissions, InteractionHistory &history,
-                     AndroidServiceLink &link, AudioService *audio, QObject *parent)
-    : QObject(parent), m_permissions(permissions), m_history(history), m_link(link), m_audio(audio)
+                     const ToolList &tools, AndroidServiceLink &link, bool mirror, QObject *parent)
+    : QObject(parent), m_permissions(permissions), m_history(history), m_tools(tools), m_link(link), m_mirror(mirror)
 #else
-McpServer::McpServer(AppPermissions &permissions, InteractionHistory &history, QObject *parent)
-    : QObject(parent), m_permissions(permissions), m_history(history)
+McpServer::McpServer(AppPermissions &permissions, InteractionHistory &history, const ToolList &tools, QObject *parent)
+    : QObject(parent), m_permissions(permissions), m_history(history), m_tools(tools)
 #endif
 {
 #ifdef Q_OS_ANDROID
-    if (!m_audio)
+    if (m_mirror)
         connect(&link, &AndroidServiceLink::changed, this, &McpServer::stateChanged);
 #else
     connect(qGuiApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
@@ -334,7 +274,7 @@ McpServer::~McpServer() = default;
 bool McpServer::running() const
 {
 #ifdef Q_OS_ANDROID
-    if (!m_audio) return m_link.running();
+    if (m_mirror) return m_link.running();
 #endif
     return m_server != nullptr;
 }
@@ -342,7 +282,7 @@ bool McpServer::running() const
 bool McpServer::starting() const
 {
 #ifdef Q_OS_ANDROID
-    return !m_audio && m_link.starting();
+    return m_mirror && m_link.starting();
 #else
     return false;
 #endif
@@ -351,7 +291,7 @@ bool McpServer::starting() const
 QStringList McpServer::addresses() const
 {
 #ifdef Q_OS_ANDROID
-    if (!m_audio) return m_link.addresses();
+    if (m_mirror) return m_link.addresses();
 #endif
     return m_addresses;
 }
@@ -359,7 +299,7 @@ QStringList McpServer::addresses() const
 QString McpServer::error() const
 {
 #ifdef Q_OS_ANDROID
-    if (!m_audio) return m_link.error();
+    if (m_mirror) return m_link.error();
 #endif
     return m_error;
 }
@@ -399,7 +339,7 @@ bool McpServer::copyCcSwitchConfig(const QString &address) const
 void McpServer::start()
 {
 #ifdef Q_OS_ANDROID
-    if (!m_audio) {
+    if (m_mirror) {
         m_link.start();
         return;
     }
@@ -420,11 +360,12 @@ void McpServer::start()
             std::optional<QFuture<QHttpServerResponse>> pending;
             QJsonObject entry;
             m_settings.refresh();
-            auto response = handleRequest(request, m_settings, pending, entry, m_permissions
+            bool visible = false;
 #ifdef Q_OS_ANDROID
-                                          , m_link, *m_audio, m_link.hasVisibleWindow()
+            visible = m_link.hasVisibleWindow();
 #endif
-                                          );
+            auto response = handleRequest(request, m_settings, pending, entry, m_permissions,
+                                          m_tools, visible, this);
             if (pending) {
                 return pending->then(this, [this, entry = std::move(entry)](QHttpServerResponse response) mutable {
                     completeHistory(m_history, std::move(entry), response);
@@ -457,7 +398,7 @@ void McpServer::start()
 void McpServer::stop()
 {
 #ifdef Q_OS_ANDROID
-    if (!m_audio) {
+    if (m_mirror) {
         m_link.stop();
         return;
     }
@@ -465,10 +406,6 @@ void McpServer::stop()
     if (!running())
         return;
 
-#ifdef Q_OS_ANDROID
-    m_link.cancelCapture();
-    m_audio->stop();
-#endif
     for (auto *listener : m_server->servers())
         listener->close();
     m_server.reset();

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "features/Tool.h"
+
 #include <QObject>
 #include <QVariantList>
 #include <QtQmlIntegration/qqmlintegration.h>
@@ -17,7 +19,8 @@ class FeatureStatus : public QObject
     Q_PROPERTY(QString serviceStatus READ serviceStatus NOTIFY changed)
 
 public:
-    FeatureStatus(McpServer &server, AppPermissions &permissions, InteractionHistory &history);
+    FeatureStatus(McpServer &server, AppPermissions &permissions, InteractionHistory &history,
+                  const ToolList &tools);
     QVariantList entries() const;
     QString serviceStatus() const;
 
@@ -28,4 +31,5 @@ private:
     McpServer &m_server;
     AppPermissions &m_permissions;
     InteractionHistory &m_history;
+    const ToolList &m_tools;
 };

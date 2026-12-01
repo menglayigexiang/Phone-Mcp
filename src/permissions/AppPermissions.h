@@ -1,6 +1,9 @@
 ﻿#pragma once
 
+#include "features/Tool.h"
+
 #include <QObject>
+#include <QSet>
 #include <QVariantList>
 #include <QtQmlIntegration/qqmlintegration.h>
 
@@ -20,15 +23,22 @@ public:
     QString feedback() const { return m_feedback; }
     /// Ask Android for the currently missing permissions in one user-initiated transaction.
     Q_INVOKABLE void requestAllMissing();
-    explicit AppPermissions(QObject *parent = nullptr);
+    explicit AppPermissions(const ToolList &tools, QObject *parent = nullptr);
     QVariantList entries() const { return m_entries; }
-    QString missingPermission(const QString &tool) const;
+    QString missingPermission(const Tool &tool) const;
     Q_INVOKABLE void request(const QString &key);
 
 signals:
     void changed();
 
 private:
+    struct Permission {
+        QString key;
+        QString label;
+        QString feature;
+    };
+    QList<Permission> m_permissions;
+    QSet<QString> m_permissionKeys;
     void refresh();
     bool granted(const QString &key) const;
     void requestKeys(const QStringList &keys);

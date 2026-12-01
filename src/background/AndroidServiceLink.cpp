@@ -7,7 +7,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QStandardPaths>
-#include <QFuture>
+
 
 AndroidServiceLink::AndroidServiceLink(QObject *parent) : QObject(parent)
 {
@@ -15,15 +15,11 @@ AndroidServiceLink::AndroidServiceLink(QObject *parent) : QObject(parent)
     directory.mkpath(".");
     m_path = directory.filePath("mcp-control.sock");
     m_retry.setInterval(750);
-    m_captureTimeout.setSingleShot(true);
-    connect(&m_captureTimeout, &QTimer::timeout, this, [this] {
-        finishCapture({{}, tr("Camera did not respond in time.")});
-    });
     connect(&m_retry, &QTimer::timeout, this, &AndroidServiceLink::reconnect);
     connect(&m_client, &QLocalSocket::readyRead, this, &AndroidServiceLink::readSnapshot);
     connect(&m_client, &QLocalSocket::disconnected, this, [this] {
-        if (m_windowCamera)
-            m_windowCamera->cancel();
+        ++m_connection;
+        emit windowDisconnected();
         if (QGuiApplication::applicationState() == Qt::ApplicationActive)
             update(false, {}, m_error);
     });
@@ -37,14 +33,12 @@ bool AndroidServiceLink::setAndroidRunning(bool running)
         context.object(), jboolean(running));
 }
 
-void AndroidServiceLink::attachWindow(CameraService &camera)
+void AndroidServiceLink::attachWindow()
 {
-    m_windowCamera = &camera;
     const auto onState = [this, first = true](Qt::ApplicationState state) mutable {
         if (state != Qt::ApplicationActive) {
             m_retry.stop();
             m_client.abort();
-            m_windowCamera->cancel();
             return;
         }
         m_retry.start();
@@ -97,19 +91,11 @@ void AndroidServiceLink::readSnapshot()
 {
     while (m_client.canReadLine()) {
         const auto state = QJsonDocument::fromJson(m_client.readLine()).object();
-        if (state.contains("capture") && m_windowCamera
-            && QGuiApplication::applicationState() == Qt::ApplicationActive) {
-            const auto request = state.value("capture").toString();
-            m_windowCamera->capture(state.value("facing").toString()).then(
-                this, [this, request](const CameraService::Result &result) {
-                    const QJsonObject reply{{"capture", request},
-                                            {"jpeg", QString::fromLatin1(result.jpeg.toBase64())},
-                                            {"error", result.error}};
-                    m_client.write(QJsonDocument(reply).toJson(QJsonDocument::Compact) + '\n');
-                });
+        if (!state.contains("running")) {
+            if (QGuiApplication::applicationState() == Qt::ApplicationActive)
+                emit windowMessage(state, m_connection);
             continue;
         }
-        if (!state.contains("running")) continue;
         QStringList addresses;
         for (const auto &item : state.value("addresses").toArray()) addresses.append(item.toString());
         m_launch.invalidate();
@@ -142,11 +128,11 @@ bool AndroidServiceLink::host()
         while (auto *peer = m_host.nextPendingConnection()) {
             peer->setParent(&m_host);
             connect(peer, &QLocalSocket::disconnected, peer, &QObject::deleteLater);
-            connect(peer, &QLocalSocket::disconnected, this, [this, peer] {
-                if (m_capturePeer == peer)
-                    finishCapture({{}, tr("Phone app is no longer available for camera capture.")});
+            connect(peer, &QLocalSocket::disconnected, this, [this, peer] { emit peerDisconnected(peer); });
+            connect(peer, &QLocalSocket::readyRead, this, [this, peer] {
+                while (peer->canReadLine())
+                    emit peerMessage(peer, QJsonDocument::fromJson(peer->readLine()).object());
             });
-            connect(peer, &QLocalSocket::readyRead, this, [this, peer] { readCameraReply(peer); });
             peer->write(snapshot());
         }
     });
@@ -160,54 +146,20 @@ bool AndroidServiceLink::hasVisibleWindow() const
     return false;
 }
 
-QFuture<CameraService::Result> AndroidServiceLink::capture(const QString &facing)
+QList<QLocalSocket *> AndroidServiceLink::peers() const
 {
-    if (m_capture)
-        return QtFuture::makeReadyValueFuture(CameraService::Result{{}, tr("Camera capture is already in progress.")});
-    for (auto *peer : m_host.findChildren<QLocalSocket *>()) {
-        if (peer->state() != QLocalSocket::ConnectedState)
-            continue;
-        m_capturePeer = peer;
-        m_capture = std::make_unique<QPromise<CameraService::Result>>();
-        m_capture->start();
-        auto future = m_capture->future();
-        const QJsonObject request{{"capture", QString::number(++m_captureSequence)}, {"facing", facing}};
-        m_captureTimeout.start(15000);
-        if (peer->write(QJsonDocument(request).toJson(QJsonDocument::Compact) + '\n') < 0)
-            finishCapture({{}, tr("Could not contact the phone camera.")});
-        return future;
-    }
-    return QtFuture::makeReadyValueFuture(CameraService::Result{{}, tr("Open the phone app before taking a photo.")});
+    return m_host.findChildren<QLocalSocket *>();
 }
 
-void AndroidServiceLink::readCameraReply(QLocalSocket *peer)
+bool AndroidServiceLink::send(QLocalSocket *peer, const QJsonObject &message)
 {
-    while (peer->canReadLine()) {
-        const auto reply = QJsonDocument::fromJson(peer->readLine()).object();
-        if (peer != m_capturePeer || reply.value("capture").toString() != QString::number(m_captureSequence))
-            continue;
-        auto result = CameraService::Result{QByteArray::fromBase64(reply.value("jpeg").toString().toLatin1()),
-                                            reply.value("error").toString()};
-        if (result.jpeg.isEmpty() && result.error.isEmpty())
-            result.error = tr("Camera returned no image.");
-        finishCapture(std::move(result));
-    }
+    return peer->write(QJsonDocument(message).toJson(QJsonDocument::Compact) + '\n') >= 0;
 }
 
-void AndroidServiceLink::cancelCapture()
+void AndroidServiceLink::reply(quint64 connection, const QJsonObject &message)
 {
-    finishCapture({{}, tr("Camera capture cancelled.")});
-}
-
-void AndroidServiceLink::finishCapture(CameraService::Result result)
-{
-    if (!m_capture)
-        return;
-    m_captureTimeout.stop();
-    m_capturePeer.clear();
-    auto promise = std::move(m_capture);
-    promise->addResult(std::move(result));
-    promise->finish();
+    if (connection == m_connection && m_client.state() == QLocalSocket::ConnectedState)
+        send(&m_client, message);
 }
 
 void AndroidServiceLink::publish(bool listening, const QStringList &addresses, const QString &error)

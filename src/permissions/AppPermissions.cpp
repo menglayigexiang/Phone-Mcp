@@ -7,22 +7,15 @@
 #include <QJniObject>
 #endif
 
-namespace {
-struct Permission {
-    const char *key;
-    const char *label;
-    const char *tool;
-    const char *feature;
-};
-constexpr Permission permissions[] = {
-    {"CAMERA", QT_TRANSLATE_NOOP("AppPermissions", "相机"), "camera_capture", QT_TRANSLATE_NOOP("AppPermissions", "拍照")},
-    {"READ_SMS", QT_TRANSLATE_NOOP("AppPermissions", "读取短信"), "sms_list", QT_TRANSLATE_NOOP("AppPermissions", "读取短信")},
-    {"SEND_SMS", QT_TRANSLATE_NOOP("AppPermissions", "发送短信"), "sms_send", QT_TRANSLATE_NOOP("AppPermissions", "发送短信")}
-};
-}
-
-AppPermissions::AppPermissions(QObject *parent) : QObject(parent)
+AppPermissions::AppPermissions(const ToolList &tools, QObject *parent)
+    : QObject(parent)
 {
+    for (const auto &tool : tools) {
+        if (!tool.permission.isEmpty() && !m_permissionKeys.contains(tool.permission)) {
+            m_permissions.append({tool.permission, tool.permissionLabel, tool.title});
+            m_permissionKeys.insert(tool.permission);
+        }
+    }
 #ifdef Q_OS_ANDROID
     // A headless Android service checks permissions on demand, never opens dialogs.
     if (!qobject_cast<QGuiApplication *>(QCoreApplication::instance()))
@@ -58,13 +51,11 @@ bool AppPermissions::granted(const QString &key) const
 #endif
 }
 
-QString AppPermissions::missingPermission(const QString &tool) const
+QString AppPermissions::missingPermission(const Tool &tool) const
 {
 #ifdef Q_OS_ANDROID
-    for (const auto &permission : permissions) {
-        if (tool == QLatin1String(permission.tool) && !granted(QLatin1String(permission.key)))
-            return tr("缺少%1权限").arg(tr(permission.label));
-    }
+    if (!tool.permission.isEmpty() && !granted(tool.permission))
+        return tr("缺少%1权限").arg(tool.permissionLabel);
 #else
     Q_UNUSED(tool);
 #endif
@@ -74,11 +65,11 @@ QString AppPermissions::missingPermission(const QString &tool) const
 void AppPermissions::refresh()
 {
     QVariantList entries;
-    for (const auto &permission : permissions) {
-        entries.append(QVariantMap{{"key", QString::fromLatin1(permission.key)},
-                                  {"label", tr(permission.label)},
-                                  {"feature", tr(permission.feature)},
-                                  {"granted", granted(QLatin1String(permission.key))}});
+    for (const auto &permission : m_permissions) {
+        entries.append(QVariantMap{{"key", permission.key},
+                                  {"label", permission.label},
+                                  {"feature", permission.feature},
+                                  {"granted", granted(permission.key)}});
     }
     int count = 0;
     for (const auto &entry : entries)
@@ -118,8 +109,8 @@ void AppPermissions::requestKeys(const QStringList &keys)
 
 void AppPermissions::request(const QString &key)
 {
-    for (const auto &permission : permissions) {
-        if (key == QLatin1String(permission.key) && !granted(key)) {
+    for (const auto &permission : m_permissions) {
+        if (key == permission.key && !granted(key)) {
             requestKeys({key});
             return;
         }
@@ -129,8 +120,8 @@ void AppPermissions::request(const QString &key)
 void AppPermissions::requestAllMissing()
 {
     QStringList missing;
-    for (const auto &permission : permissions) {
-        const auto key = QString::fromLatin1(permission.key);
+    for (const auto &permission : m_permissions) {
+        const auto key = permission.key;
         if (!granted(key))
             missing.append(key);
     }

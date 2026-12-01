@@ -2,6 +2,8 @@
 
 #include <QDir>
 #include <QFile>
+#include <QFileSystemWatcher>
+#include <QLockFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QSaveFile>
@@ -20,6 +22,13 @@ InteractionHistory::InteractionHistory(QObject *parent) : QAbstractListModel(par
         return;
     }
     m_path = QDir(directory).filePath(QStringLiteral("interaction-history.json"));
+    auto *watcher = new QFileSystemWatcher({directory}, this);
+    connect(watcher, &QFileSystemWatcher::directoryChanged, this, &InteractionHistory::reload);
+    reload();
+}
+
+void InteractionHistory::reload()
+{
     QFile file(m_path);
     if (!file.exists())
         return;
@@ -32,11 +41,17 @@ InteractionHistory::InteractionHistory(QObject *parent) : QAbstractListModel(par
         setError(tr("交互记录文件格式无效。"));
         return;
     }
+    QList<QJsonObject> entries;
     for (const auto &entry : document.array()) {
         if (entry.isObject())
-            m_entries.append(entry.toObject());
-        if (m_entries.size() == maxEntries)
+            entries.append(entry.toObject());
+        if (entries.size() == maxEntries)
             break;
+    }
+    if (entries != m_entries) {
+        beginResetModel();
+        m_entries = std::move(entries);
+        endResetModel();
     }
 }
 
@@ -57,8 +72,33 @@ QHash<int, QByteArray> InteractionHistory::roleNames() const
     return {{entryRole, "entry"}};
 }
 
+QString InteractionHistory::latestToolFailure(const QString &tool) const
+{
+    for (const auto &entry : m_entries) {
+        if (entry.value("tool").toString() != tool)
+            continue;
+        const auto outcome = entry.value("outcome").toString();
+        if (outcome == "success")
+            return {};
+        if (outcome == "failed") {
+            const auto body = entry.value("response").toObject().value("body").toObject();
+            if (body.value("error").toObject().value("code").toInt() == -32602)
+                continue;
+            const auto reason = entry.value("summary").toString();
+            return reason.isEmpty() ? tr("最近一次调用失败") : reason;
+        }
+    }
+    return {};
+}
+
 void InteractionHistory::append(QJsonObject entry)
 {
+    QLockFile lock(m_path + ".lock");
+    if (m_path.isEmpty() || !lock.tryLock(500)) {
+        setError(tr("无法锁定交互记录。"));
+        return;
+    }
+    reload();
     auto entries = m_entries;
     qsizetype row = 0;
     while (row < entries.size() && entries.at(row).value("time").toString() > entry.value("time").toString())
@@ -81,6 +121,11 @@ void InteractionHistory::append(QJsonObject entry)
 
 void InteractionHistory::clear()
 {
+    QLockFile lock(m_path + ".lock");
+    if (m_path.isEmpty() || !lock.tryLock(500)) {
+        setError(tr("无法锁定交互记录。"));
+        return;
+    }
     if (!save({}))
         return;
     beginResetModel();

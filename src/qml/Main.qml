@@ -12,10 +12,12 @@ ApplicationWindow {
     required property McpServer server
     required property AppPermissions permissions
     required property InteractionHistory history
+    required property FeatureStatus featureStatus
 
     footer: TabBar {
         id: navigation
         TabButton { text: qsTr("服务") }
+        TabButton { text: qsTr("功能") }
         TabButton { text: qsTr("App 授权") }
         TabButton { text: qsTr("交互记录") }
     }
@@ -26,7 +28,11 @@ ApplicationWindow {
         ServicePage {
             server: window.server
             permissions: window.permissions
-            onAuthorizationRequested: navigation.currentIndex = 1
+            onAuthorizationRequested: navigation.currentIndex = 2
+        }
+        FeatureStatusPage {
+            featureStatus: window.featureStatus
+            onAuthorizationRequested: navigation.currentIndex = 2
         }
         AppAuthorizationPage { permissions: window.permissions }
         InteractionHistoryPage { history: window.history }

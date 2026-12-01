@@ -21,19 +21,29 @@ if ($RebuildImage -or -not $existingImage) {
     if ($RebuildImage) {
         $buildOptions = @('--pull', '--no-cache')
     }
-    docker build --platform linux/amd64 --tag $image @buildOptions $PSScriptRoot
-    if ($LASTEXITCODE -ne 0) {
-        throw 'Docker image build failed.'
+    # The minimal Ubuntu image needs a CA bundle before it can use HTTPS APT.
+    $caBundle = New-TemporaryFile
+    try {
+        Invoke-WebRequest -UseBasicParsing -Uri 'https://curl.se/ca/cacert.pem' -OutFile $caBundle.FullName
+        docker build --platform linux/amd64 --tag $image @buildOptions `
+            --secret "id=apt-ca,src=$($caBundle.FullName)" $PSScriptRoot
+        if ($LASTEXITCODE -ne 0) {
+            throw 'Docker image build failed.'
+        }
+    } finally {
+        Remove-Item -LiteralPath $caBundle.FullName
     }
 }
 
-$output = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../build/docker-apk'))
+$output = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../build'))
+$buildScript = Join-Path $PSScriptRoot 'build-apk.sh'
 New-Item -ItemType Directory -Path $output -Force | Out-Null
 docker run --rm --platform linux/amd64 `
     --mount "type=bind,source=$output,target=/output" `
+    --mount "type=bind,source=$buildScript,target=/usr/local/bin/build-apk,readonly" `
     --mount 'type=volume,source=phone-mcp-gradle-cache,target=/gradle-cache' `
     $image $Ref
 if ($LASTEXITCODE -ne 0) {
     throw 'Android APK build failed.'
 }
-Write-Host "APK output root: $output"
+Write-Host "APK output: $(Join-Path $output 'PhoneMcp.apk')"

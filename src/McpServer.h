@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QObject>
+#include "device-settings/DeviceSettings.h"
 #include <QStringList>
 #include <QtQmlIntegration/qqmlintegration.h>
 
@@ -10,8 +11,8 @@ class QHttpServer;
 class AppPermissions;
 class InteractionHistory;
 #ifdef Q_OS_ANDROID
+class AndroidServiceLink;
 class AudioService;
-class CameraService;
 #endif
 
 class McpServer : public QObject
@@ -23,39 +24,47 @@ class McpServer : public QObject
     Q_PROPERTY(QStringList addresses READ addresses NOTIFY stateChanged)
     Q_PROPERTY(QString error READ error NOTIFY stateChanged)
     Q_PROPERTY(QString accessToken READ accessToken NOTIFY accessTokenChanged)
+    Q_PROPERTY(QString deviceName READ deviceName NOTIFY deviceNameChanged)
 
 public:
 #ifdef Q_OS_ANDROID
-    McpServer(AppPermissions &permissions, InteractionHistory &history,
-              CameraService &camera, AudioService &audio, QObject *parent = nullptr);
+    /// With audio this object serves HTTP; otherwise it mirrors the service in QML.
+    McpServer(AppPermissions &permissions, InteractionHistory &history, AndroidServiceLink &link,
+              AudioService *audio = nullptr, QObject *parent = nullptr);
 #else
     McpServer(AppPermissions &permissions, InteractionHistory &history, QObject *parent = nullptr);
 #endif
     ~McpServer() override;
 
     bool running() const;
+    bool starting() const;
     QStringList addresses() const;
     QString error() const;
     QString accessToken() const;
 
     Q_INVOKABLE void start();
     Q_INVOKABLE void stop();
-    Q_INVOKABLE void resetAccessToken();
+    QString deviceName() const { return m_settings.name(); }
+    Q_INVOKABLE bool saveDeviceName(const QString &name);
+    Q_INVOKABLE bool saveAccessToken(const QString &token);
+    Q_INVOKABLE bool resetAccessToken();
     Q_INVOKABLE void copyAccessToken() const;
+    Q_INVOKABLE bool copyCcSwitchConfig(const QString &address) const;
 
 signals:
     void stateChanged();
+    void deviceNameChanged();
     void accessTokenChanged();
 
 private:
     AppPermissions &m_permissions;
     InteractionHistory &m_history;
 #ifdef Q_OS_ANDROID
-    CameraService &m_camera;
-    AudioService &m_audio;
+    AndroidServiceLink &m_link;
+    AudioService *m_audio;
 #endif
     std::unique_ptr<QHttpServer> m_server;
     QStringList m_addresses;
     QString m_error;
-    QString m_accessToken;
+    DeviceSettings m_settings;
 };

@@ -12,11 +12,13 @@ target_include_directories(PhoneMcp PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}"
     "${CMAKE_CURRENT_SOURCE_DIR}/permissions"
     "${CMAKE_CURRENT_SOURCE_DIR}/history"
+    "${CMAKE_CURRENT_SOURCE_DIR}/feature-status"
 )
 set(phone_mcp_qml_files
     qml/Main.qml
     qml/McpAccessPanel.qml
     qml/ServicePage.qml
+    feature-status/FeatureStatusPage.qml
     qml/AppAuthorizationPage.qml
     qml/InteractionHistoryPage.qml
     qml/InteractionDetail.qml
@@ -30,20 +32,25 @@ qt_add_qml_module(PhoneMcp
     QML_FILES ${phone_mcp_qml_files}
     SOURCES
         McpServer.h McpServer.cpp
+        device-settings/DeviceSettings.h device-settings/DeviceSettings.cpp
+        config-export/CcSwitchConfig.h config-export/CcSwitchConfig.cpp
         permissions/AppPermissions.h permissions/AppPermissions.cpp
         history/InteractionHistory.h history/InteractionHistory.cpp
+        feature-status/FeatureStatus.h feature-status/FeatureStatus.cpp
 )
 target_link_libraries(PhoneMcp PRIVATE Qt6::Quick Qt6::QuickControls2 Qt6::Network Qt6::HttpServer Qt6::Concurrent)
 
 if(ANDROID)
-    find_package(Qt6 6.8 REQUIRED COMPONENTS Multimedia)
+    find_package(Qt6 6.8 REQUIRED COMPONENTS CorePrivate Multimedia)
     target_sources(PhoneMcp PRIVATE
+        background/AndroidServiceLink.h
+        background/AndroidServiceLink.cpp
         audio/AudioService.h
         audio/AudioService.cpp
         camera/CameraService.h
         camera/CameraService.cpp
     )
-    target_link_libraries(PhoneMcp PRIVATE Qt6::Multimedia)
+    target_link_libraries(PhoneMcp PRIVATE Qt6::CorePrivate Qt6::Multimedia)
     target_link_options(PhoneMcp PRIVATE "LINKER:-z,max-page-size=16384" "LINKER:-z,common-page-size=16384")
     set_target_properties(PhoneMcp PROPERTIES QT_ANDROID_PACKAGE_NAME com.phonemcp.app)
     set_target_properties(PhoneMcp PROPERTIES QT_ANDROID_PACKAGE_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/android")

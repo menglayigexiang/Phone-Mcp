@@ -11,9 +11,16 @@
 # 指定电脑使用本机 Docker 构建 Android APK
 
 - 执行 Android APK 构建前，检查 Windows 主机名 `$env:COMPUTERNAME`。当主机名为 `DESKTOP-8CBP15V` 时，从本机发起的 Android APK 构建统一使用本机 Docker。
-- 容器默认从 GitHub 拉取 `main`，也可指定分支或提交 SHA。APK 输出到本机 `build/docker-apk/<提交短 SHA>/`。验证时核对容器实际检出的完整 SHA。
+- 容器默认从 GitHub 拉取 `main`，也可指定分支或提交 SHA。构建成功后覆盖本机 `build/PhoneMcp.apk`。验证时核对构建日志中的完整 SHA。
 - 从仓库根目录运行 `.\tools\docker-android\Build-Android.ps1`。用 `-Ref` 指定版本，用 `-RebuildImage` 手动重建镜像。首次运行自动创建镜像，每次构建结束后删除容器，保留镜像和 Gradle 缓存卷。
 - 保留 `.github/workflows/mobile-build.yml` 的云端构建能力。涉及推送时，按已有授权流程执行。
+
+## 修改后自动进行 Android 真机测试
+
+- 每次完成一轮影响 Android APK 的修改后，交付前运行 `adb devices -l`。状态为 `device` 表示手机已连接并授权。只有一台已授权手机时，直接构建当前修改的 APK、覆盖安装并启动应用，无需再次确认。多台手机在线时，使用已指定的序列号，未指定时先确认目标。
+- APK 按本项目的构建规则生成并核对来源，确保包含本轮修改。安装使用 `adb -s <序列号> install -r <APK路径>`，保留应用数据。
+- 安装后验证 MCP 服务可连接，并实测本轮涉及的功能。涉及相机时实际调用 `camera_capture`，核对返回的 JPEG，并确认调用后 MCP 仍能响应。
+- 没有已授权手机时完成可执行的本地验证，并注明真机未测。覆盖安装因签名冲突失败时报告错误，卸载旧版或清除数据必须先获得明确授权。
 
 ## 文字 UI 设计图
 

@@ -1,10 +1,12 @@
 #pragma once
 
-#include <QCamera>
+#include <QByteArray>
 #include <QFuture>
-#include <QImageCapture>
-#include <QMediaCaptureSession>
+#include <QJniObject>
+#include <QElapsedTimer>
+#include <QObject>
 #include <QPromise>
+#include <QString>
 #include <QTimer>
 
 #include <memory>
@@ -23,14 +25,11 @@ public:
     void cancel();
 
 private:
-    void startCamera(const QString &facing);
-    void captureWhenReady();
+    void readCaptureResult();
     void finish(Result result);
 
-    QCamera m_camera;
-    QImageCapture m_capture;
-    QMediaCaptureSession m_session;
-    QTimer m_timeout;
-    std::shared_ptr<QPromise<Result>> m_pending;
-    int m_captureId = -1;
+    QJniObject m_capture;
+    QTimer m_poll;
+    QElapsedTimer m_elapsed;
+    std::unique_ptr<QPromise<Result>> m_pending;
 };

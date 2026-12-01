@@ -24,16 +24,15 @@ printf 'Building commit %s\n' "$sha"
 cmake --build "$workspace/build" --target apk
 
 apks=("$workspace"/build/android-build*/build/outputs/apk/debug/*.apk)
-if (( ${#apks[@]} == 0 )); then
-    echo 'No debug APK found' >&2
+if (( ${#apks[@]} != 1 )); then
+    printf 'Expected one debug APK, found %s\n' "${#apks[@]}" >&2
     exit 1
 fi
-for apk in "${apks[@]}"; do
-    "$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS_VERSION/zipalign" -c -P 16 4 "$apk"
-done
+"$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS_VERSION/zipalign" -c -P 16 4 "${apks[0]}"
 
-output="/output/${sha:0:7}"
-mkdir -p "$output"
-cp -- "${apks[@]}" "$output/"
-printf '%s\n' "$sha" > "$output/commit.txt"
+output="/output/PhoneMcp.apk"
+pending=$(mktemp /output/.PhoneMcp.XXXXXXXX)
+trap 'rm -f -- "$pending"' EXIT
+cp -- "${apks[0]}" "$pending"
+mv -fT -- "$pending" "$output"
 printf 'APK output: %s\n' "$output"

@@ -9,10 +9,14 @@ ENV ANDROID_HOME=/opt/android-sdk \
     GRADLE_USER_HOME=/gradle-cache
 ENV JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates cmake curl g++ git libegl1 libgl1 libxkbcommon0 \
-    ninja-build openjdk-17-jdk-headless python3-venv unzip \
-    && rm -rf /var/lib/apt/lists/*
+RUN --mount=type=secret,id=apt-ca,mode=0444,required=true \
+    sed -i 's|http://|https://|g' /etc/apt/sources.list.d/ubuntu.sources \
+    && echo 'Acquire::https::CAInfo "/run/secrets/apt-ca";' > /etc/apt/apt.conf.d/90bootstrap-ca \
+    && apt-get -o Acquire::https::Timeout=35 update \
+    && apt-get install -y --no-install-recommends \
+        ca-certificates cmake curl g++ git libegl1 libgl1 libglib2.0-0t64 libxkbcommon0 \
+        ninja-build openjdk-17-jdk-headless python3-venv unzip \
+    && rm -rf /var/lib/apt/lists/* /etc/apt/apt.conf.d/90bootstrap-ca
 
 RUN curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-12266719_latest.zip -o /tmp/sdk-tools.zip \
     && mkdir -p "$ANDROID_HOME/cmdline-tools" \
@@ -20,7 +24,8 @@ RUN curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-1
     && rm /tmp/sdk-tools.zip \
     && yes | "$ANDROID_HOME/cmdline-tools/cmdline-tools/bin/sdkmanager" --sdk_root="$ANDROID_HOME" --licenses >/dev/null \
     && "$ANDROID_HOME/cmdline-tools/cmdline-tools/bin/sdkmanager" --sdk_root="$ANDROID_HOME" \
-        "platforms;android-${ANDROID_API_LEVEL}" "build-tools;${ANDROID_BUILD_TOOLS_VERSION}" "ndk;${ANDROID_NDK_VERSION}"
+        "platform-tools" "platforms;android-${ANDROID_API_LEVEL}" \
+        "build-tools;${ANDROID_BUILD_TOOLS_VERSION}" "ndk;${ANDROID_NDK_VERSION}"
 
 RUN python3 -m venv /opt/aqt \
     && /opt/aqt/bin/pip install --no-cache-dir aqtinstall==3.3.0 \

@@ -1,47 +1,13 @@
 #include "CameraService.h"
 
-#include <QBuffer>
-#include <QCameraDevice>
 #include <QCoreApplication>
-#include <QImage>
-#include <QMediaDevices>
+#include <QJniEnvironment>
 #include <QPermissions>
-
-#include <algorithm>
-#include <utility>
 
 CameraService::CameraService()
 {
-    m_session.setCamera(&m_camera);
-    m_session.setImageCapture(&m_capture);
-    m_timeout.setSingleShot(true);
-    connect(&m_timeout, &QTimer::timeout, this, [this] {
-        finish({{}, "Camera capture timed out."});
-    });
-    connect(&m_capture, &QImageCapture::readyForCaptureChanged, this, [this](bool ready) {
-        if (ready)
-            captureWhenReady();
-    }, Qt::QueuedConnection);
-    connect(&m_capture, &QImageCapture::imageCaptured, this, [this](int id, const QImage &image) {
-        if (!m_pending || id != m_captureId || id < 0)
-            return;
-        QByteArray jpeg;
-        QBuffer buffer(&jpeg);
-        buffer.open(QIODevice::WriteOnly);
-        if (image.save(&buffer, "JPEG", 85))
-            finish({std::move(jpeg), {}});
-        else
-            finish({{}, "Could not encode the photo as JPEG."});
-    }, Qt::QueuedConnection);
-    connect(&m_capture, &QImageCapture::errorOccurred, this,
-            [this](int id, QImageCapture::Error, const QString &error) {
-        if (m_pending && id == m_captureId)
-            finish({{}, error});
-    }, Qt::QueuedConnection);
-    connect(&m_camera, &QCamera::errorOccurred, this, [this](QCamera::Error, const QString &error) {
-        if (m_pending && m_camera.error() != QCamera::NoError)
-            finish({{}, error});
-    }, Qt::QueuedConnection);
+    m_poll.setInterval(50);
+    connect(&m_poll, &QTimer::timeout, this, &CameraService::readCaptureResult);
 }
 
 CameraService::~CameraService()
@@ -53,42 +19,40 @@ QFuture<CameraService::Result> CameraService::capture(const QString &facing)
 {
     if (m_pending)
         return QtFuture::makeReadyValueFuture(Result{{}, "A camera request is already in progress."});
-
+    if (!QNativeInterface::QAndroidApplication::isActivityContext())
+        return QtFuture::makeReadyValueFuture(Result{{}, "Open the phone app before taking a photo."});
     if (qApp->checkPermission(QCameraPermission{}) != Qt::PermissionStatus::Granted)
         return QtFuture::makeReadyValueFuture(Result{{}, "Camera permission was not granted."});
 
-    auto promise = std::make_shared<QPromise<Result>>();
-    promise->start();
-    auto future = promise->future();
-    m_pending = promise;
-    m_timeout.start(25000);
-    startCamera(facing);
-    return future;
+    const auto context = QNativeInterface::QAndroidApplication::context();
+    m_capture = QJniObject("com/phonemcp/app/CameraCapture", "(Landroid/content/Context;Z)V",
+                           context.object(), jboolean(facing == "front"));
+    if (!m_capture.isValid())
+        return QtFuture::makeReadyValueFuture(Result{{}, "Could not start the Android camera."});
+
+    m_pending = std::make_unique<QPromise<Result>>();
+    m_pending->start();
+    m_elapsed.start();
+    m_poll.start();
+    return m_pending->future();
 }
 
-void CameraService::startCamera(const QString &facing)
+void CameraService::readCaptureResult()
 {
-    const auto position = facing == "front" ? QCameraDevice::FrontFace : QCameraDevice::BackFace;
-    const auto devices = QMediaDevices::videoInputs();
-    const auto device = std::find_if(devices.cbegin(), devices.cend(), [position](const QCameraDevice &camera) {
-        return camera.position() == position;
-    });
-    if (device == devices.cend()) {
-        finish({{}, "The requested camera is unavailable."});
+    const auto image = m_capture.callObjectMethod("jpeg", "()[B");
+    if (image.isValid()) {
+        QJniEnvironment env;
+        const auto bytes = image.object<jbyteArray>();
+        QByteArray jpeg(env->GetArrayLength(bytes), Qt::Uninitialized);
+        env->GetByteArrayRegion(bytes, 0, jpeg.size(), reinterpret_cast<jbyte *>(jpeg.data()));
+        finish({std::move(jpeg), {}});
         return;
     }
-    m_camera.setCameraDevice(*device);
-    m_camera.start();
-    captureWhenReady();
-}
-
-void CameraService::captureWhenReady()
-{
-    if (!m_pending || m_captureId >= 0 || !m_capture.isReadyForCapture())
-        return;
-    m_captureId = m_capture.capture();
-    if (m_captureId < 0)
-        finish({{}, "Could not start photo capture."});
+    const auto error = m_capture.callObjectMethod("error", "()Ljava/lang/String;").toString();
+    if (!error.isEmpty())
+        finish({{}, error});
+    else if (m_elapsed.elapsed() >= 12000)
+        finish({{}, "Camera capture timed out."});
 }
 
 void CameraService::cancel()
@@ -99,10 +63,10 @@ void CameraService::cancel()
 
 void CameraService::finish(Result result)
 {
+    m_poll.stop();
+    m_capture.callMethod<void>("cancel");
+    m_capture = {};
     auto promise = std::move(m_pending);
-    m_timeout.stop();
-    m_captureId = -1;
-    m_camera.stop();
     promise->addResult(std::move(result));
     promise->finish();
 }

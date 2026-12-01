@@ -1,10 +1,12 @@
 #include "McpServer.h"
+#include "config-export/CcSwitchConfig.h"
 #include "history/InteractionHistory.h"
 #include "permissions/AppPermissions.h"
 #include "sms/SmsService.h"
 
 #ifdef Q_OS_ANDROID
 #include "audio/AudioService.h"
+#include "background/AndroidServiceLink.h"
 #include "camera/CameraService.h"
 #endif
 
@@ -19,10 +21,9 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QNetworkInterface>
-#include <QRandomGenerator>
-#include <QSettings>
 #include <QTcpServer>
 #include <QtConcurrentRun>
+#include <optional>
 
 namespace {
 constexpr quint16 port = 8765;
@@ -69,11 +70,11 @@ QJsonObject toolDefinition(const QString &name, const QString &description,
 
 QJsonObject historyEntry(const QHttpServerRequest &request, QJsonObject message);
 
-QHttpServerResponse handleRequest(const QHttpServerRequest &request, const QString &token,
-                                  QFuture<QHttpServerResponse> &pending, QJsonObject &entry,
+QHttpServerResponse handleRequest(const QHttpServerRequest &request, const DeviceSettings &settings,
+                                  std::optional<QFuture<QHttpServerResponse>> &pending, QJsonObject &entry,
                                   const AppPermissions &permissions
 #ifdef Q_OS_ANDROID
-                                  , CameraService &camera, AudioService &audio
+                                  , AndroidServiceLink &link, AudioService &audio, bool visible
 #endif
                                   )
 {
@@ -84,7 +85,8 @@ QHttpServerResponse handleRequest(const QHttpServerRequest &request, const QStri
     if (request.headers().contains("Origin"))
         return QHttpServerResponse(Status::Forbidden);
 
-    if (request.value("Authorization") != "Bearer " + token.toLatin1())
+    const QString token = settings.token();
+    if (token.isEmpty() || request.value("Authorization") != "Bearer " + token.toLatin1())
         return QHttpServerResponse(Status::Unauthorized);
 
     if (request.method() != QHttpServerRequest::Method::Post) {
@@ -132,7 +134,9 @@ QHttpServerResponse handleRequest(const QHttpServerRequest &request, const QStri
         return rpcReply(id, "result", {
             {"protocolVersion", supportsVersion(requested) ? requested : QStringLiteral("2025-11-25")},
             {"capabilities", QJsonObject{{"tools", QJsonObject{}}}},
-            {"serverInfo", QJsonObject{{"name", "Phone MCP"}, {"version", "0.1.0"}}}
+            {"serverInfo", QJsonObject{{"name", settings.serverKey()}, {"title", settings.name()},
+                                       {"version", "0.1.0"}}},
+            {"instructions", QObject::tr("本连接控制的手机：%1。仅在目标设备匹配时调用工具。").arg(settings.name())}
         });
     }
     if (method == "ping")
@@ -144,7 +148,7 @@ QHttpServerResponse handleRequest(const QHttpServerRequest &request, const QStri
                                {"inputSchema", schema}};
         QJsonArray tools{tool};
 #ifdef Q_OS_ANDROID
-        if (permissions.missingPermission("camera_capture").isEmpty()) {
+        if (visible && permissions.missingPermission("camera_capture").isEmpty()) {
             tools.append(toolDefinition("camera_capture", "Take a photo and return it as a JPEG image.", {
                 {"facing", QJsonObject{{"type", "string"}, {"enum", QJsonArray{"front", "back"}}, {"default", "back"}}}
             }));
@@ -180,12 +184,20 @@ QHttpServerResponse handleRequest(const QHttpServerRequest &request, const QStri
                     {"additionalProperties", false}}}});
         }
 #endif
+        for (qsizetype i = 0; i < tools.size(); ++i) {
+            auto item = tools.at(i).toObject();
+            item.insert("description", settings.name() + QStringLiteral(" · ") + item.value("description").toString());
+            tools.replace(i, item);
+        }
         return rpcReply(id, "result", {{"tools", tools}});
     }
     if (method == "tools/call") {
         const auto arguments = params.value("arguments");
 #ifdef Q_OS_ANDROID
         const auto name = params.value("name").toString();
+        // Android camera access is foreground-only. Recheck even for a cached tool list.
+        if (!visible && name == "camera_capture")
+            return rpcError(id, missingPermissionCode, QObject::tr("请先在手机上打开应用窗口再使用相机。"));
         const auto missing = permissions.missingPermission(name);
         if (!missing.isEmpty())
             return rpcError(id, missingPermissionCode, missing);
@@ -198,7 +210,7 @@ QHttpServerResponse handleRequest(const QHttpServerRequest &request, const QStri
                 || (!facing.isUndefined() && facing != "front" && facing != "back")) {
                 return rpcError(id, -32602, "Expected optional facing: front or back");
             }
-            pending = camera.capture(facing.toString("back")).then([id](const CameraService::Result &photo) {
+            pending = link.capture(facing.toString("back")).then([id](const CameraService::Result &photo) {
                 if (!photo.error.isEmpty())
                     return textToolResult(id, {{"error", photo.error}}, true);
                 return rpcReply(id, "result", {{"content", QJsonArray{QJsonObject{
@@ -299,52 +311,103 @@ void completeHistory(InteractionHistory &history, QJsonObject entry, const QHttp
 
 #ifdef Q_OS_ANDROID
 McpServer::McpServer(AppPermissions &permissions, InteractionHistory &history,
-                     CameraService &camera, AudioService &audio, QObject *parent)
-    : QObject(parent), m_permissions(permissions), m_history(history), m_camera(camera), m_audio(audio)
+                     AndroidServiceLink &link, AudioService *audio, QObject *parent)
+    : QObject(parent), m_permissions(permissions), m_history(history), m_link(link), m_audio(audio)
 #else
 McpServer::McpServer(AppPermissions &permissions, InteractionHistory &history, QObject *parent)
     : QObject(parent), m_permissions(permissions), m_history(history)
 #endif
 {
-    QSettings settings("PhoneMcp", "PhoneMcp");
-    m_accessToken = settings.value("mcp/accessToken").toString();
-    if (m_accessToken.isEmpty()) {
-        m_accessToken = QStringLiteral("123456");
-        settings.setValue("mcp/accessToken", m_accessToken);
-    }
-
+#ifdef Q_OS_ANDROID
+    if (!m_audio)
+        connect(&link, &AndroidServiceLink::changed, this, &McpServer::stateChanged);
+#else
     connect(qGuiApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
         if (state == Qt::ApplicationHidden || state == Qt::ApplicationSuspended)
             stop();
     });
+#endif
 }
 
 McpServer::~McpServer() = default;
 
-bool McpServer::running() const { return m_server != nullptr; }
-QStringList McpServer::addresses() const { return m_addresses; }
-QString McpServer::error() const { return m_error; }
-QString McpServer::accessToken() const { return m_accessToken; }
-
-void McpServer::resetAccessToken()
+bool McpServer::running() const
 {
-    quint32 randomWords[8];
-    QRandomGenerator::system()->fillRange(randomWords);
-    m_accessToken = QString::fromLatin1(
-        QByteArray(reinterpret_cast<const char *>(randomWords), sizeof(randomWords)).toHex());
-    QSettings("PhoneMcp", "PhoneMcp").setValue("mcp/accessToken", m_accessToken);
-    emit accessTokenChanged();
+#ifdef Q_OS_ANDROID
+    if (!m_audio) return m_link.running();
+#endif
+    return m_server != nullptr;
 }
+
+bool McpServer::starting() const
+{
+#ifdef Q_OS_ANDROID
+    return !m_audio && m_link.starting();
+#else
+    return false;
+#endif
+}
+
+QStringList McpServer::addresses() const
+{
+#ifdef Q_OS_ANDROID
+    if (!m_audio) return m_link.addresses();
+#endif
+    return m_addresses;
+}
+
+QString McpServer::error() const
+{
+#ifdef Q_OS_ANDROID
+    if (!m_audio) return m_link.error();
+#endif
+    return m_error;
+}
+
+QString McpServer::accessToken() const { return m_settings.token(); }
+
+bool McpServer::saveDeviceName(const QString &name)
+{
+    if (!m_settings.saveName(name)) return false;
+    emit deviceNameChanged();
+    return true;
+}
+
+bool McpServer::saveAccessToken(const QString &token)
+{
+    if (!m_settings.saveToken(token)) return false;
+    emit accessTokenChanged();
+    return true;
+}
+
+bool McpServer::resetAccessToken() { return saveAccessToken(DeviceSettings::defaultToken()); }
 
 void McpServer::copyAccessToken() const
 {
-    QGuiApplication::clipboard()->setText(m_accessToken);
+    QGuiApplication::clipboard()->setText(accessToken());
+}
+
+bool McpServer::copyCcSwitchConfig(const QString &address) const
+{
+    if (!running() || !addresses().contains(address))
+        return false;
+
+    QGuiApplication::clipboard()->setText(CcSwitchConfig::toJson(address, m_settings.serverKey()));
+    return true;
 }
 
 void McpServer::start()
 {
+#ifdef Q_OS_ANDROID
+    if (!m_audio) {
+        m_link.start();
+        return;
+    }
+    if (running()) return;
+#else
     if (running() || QGuiApplication::applicationState() != Qt::ApplicationActive)
         return;
+#endif
 
     auto server = std::make_unique<QHttpServer>();
     auto listener = std::make_unique<QTcpServer>();
@@ -354,15 +417,16 @@ void McpServer::start()
         return;
     }
     if (!server->route("/mcp", this, [this](const QHttpServerRequest &request) {
-            QFuture<QHttpServerResponse> pending;
+            std::optional<QFuture<QHttpServerResponse>> pending;
             QJsonObject entry;
-            auto response = handleRequest(request, m_accessToken, pending, entry, m_permissions
+            m_settings.refresh();
+            auto response = handleRequest(request, m_settings, pending, entry, m_permissions
 #ifdef Q_OS_ANDROID
-                                          , m_camera, m_audio
+                                          , m_link, *m_audio, m_link.hasVisibleWindow()
 #endif
                                           );
-            if (pending.isValid()) {
-                return pending.then(this, [this, entry = std::move(entry)](QHttpServerResponse response) mutable {
+            if (pending) {
+                return pending->then(this, [this, entry = std::move(entry)](QHttpServerResponse response) mutable {
                     completeHistory(m_history, std::move(entry), response);
                     return response;
                 });
@@ -392,12 +456,18 @@ void McpServer::start()
 
 void McpServer::stop()
 {
+#ifdef Q_OS_ANDROID
+    if (!m_audio) {
+        m_link.stop();
+        return;
+    }
+#endif
     if (!running())
         return;
 
 #ifdef Q_OS_ANDROID
-    m_camera.cancel();
-    m_audio.stop();
+    m_link.cancelCapture();
+    m_audio->stop();
 #endif
     for (auto *listener : m_server->servers())
         listener->close();

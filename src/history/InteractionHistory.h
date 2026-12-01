@@ -18,6 +18,7 @@ public:
     QVariant data(const QModelIndex &index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
     QString error() const { return m_error; }
+    QString latestToolFailure(const QString &tool) const;
     void append(QJsonObject entry);
     Q_INVOKABLE void clear();
 
@@ -25,6 +26,8 @@ signals:
     void errorChanged();
 
 private:
+    /// Reload the atomically replaced history when another app process changes it.
+    void reload();
     bool save(const QList<QJsonObject> &entries);
     void setError(const QString &error);
     QList<QJsonObject> m_entries;

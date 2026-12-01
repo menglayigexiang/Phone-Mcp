@@ -5,6 +5,8 @@
     android:versionName="-- %%INSERT_VERSION_NAME%% --">
     <!-- %%INSERT_PERMISSIONS -->
     <!-- %%INSERT_FEATURES -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
@@ -16,7 +18,7 @@
         android:label="Phone MCP"
         android:hardwareAccelerated="true">
         <activity
-            android:name="org.qtproject.qt.android.bindings.QtActivity"
+            android:name="com.phonemcp.app.PhoneActivity"
             android:configChanges="orientation|uiMode|screenLayout|screenSize|smallestScreenSize|layoutDirection|locale|fontScale|keyboard|keyboardHidden|navigation|mcc|mnc|density"
             android:launchMode="singleTop"
             android:exported="true">
@@ -28,5 +30,14 @@
                 android:name="android.app.lib_name"
                 android:value="-- %%INSERT_APP_LIB_NAME%% --" />
         </activity>
+        <service android:name="com.phonemcp.app.McpForegroundService"
+            android:process=":mcp" android:exported="false" android:stopWithTask="false"
+            android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-visible local network MCP server for paired desktop clients" />
+            <meta-data android:name="android.app.lib_name" android:value="-- %%INSERT_APP_LIB_NAME%% --" />
+            <meta-data android:name="android.app.arguments" android:value="--mcp-service" />
+            <meta-data android:name="android.app.background_running" android:value="true" />
+        </service>
     </application>
 </manifest>

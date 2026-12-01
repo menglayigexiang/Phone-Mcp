@@ -48,21 +48,82 @@ ScrollView {
             ColumnLayout {
                 width: parent.width
                 spacing: 8
+                Label { text: qsTr("手机名称") }
+                RowLayout {
+                    Layout.fillWidth: true
+                    TextField {
+                        id: deviceName
+                        Layout.fillWidth: true
+                        Accessible.name: qsTr("手机名称")
+                        maximumLength: 48
+                        text: page.server.deviceName
+                    }
+                    Button {
+                        text: qsTr("保存")
+                        onClicked: {
+                            const saved = page.server.saveDeviceName(deviceName.text)
+                            nameFeedback.text = saved ? qsTr("名称已保存，重新连接后可看到新名称。")
+                                                      : qsTr("请输入有效名称；若仍无法保存，请重试。")
+                            if (saved)
+                                deviceName.text = Qt.binding(() => page.server.deviceName)
+                        }
+                    }
+                }
+                Label {
+                    id: nameFeedback
+                    Layout.fillWidth: true
+                    visible: text.length > 0
+                    wrapMode: Text.Wrap
+                }
+                Label { text: qsTr("访问令牌") }
+                McpAccessPanel { Layout.fillWidth: true; mcpServer: page.server }
+            }
+        }
+
+        Pane {
+            Layout.fillWidth: true
+            padding: 20
+            ColumnLayout {
+                width: parent.width
+                spacing: 8
                 Label { text: qsTr("客户端连接"); font.pixelSize: 18; font.bold: true }
                 Label { visible: page.server.addresses.length > 0; text: qsTr("连接地址") }
                 Repeater {
                     model: page.server.addresses
-                    delegate: TextField {
+                    delegate: ColumnLayout {
+                        id: connection
                         required property string modelData
                         Layout.fillWidth: true
-                        readOnly: true
-                        selectByMouse: true
-                        text: modelData
-                        Accessible.name: qsTr("MCP 连接地址")
+
+                        TextField {
+                            Layout.fillWidth: true
+                            readOnly: true
+                            selectByMouse: true
+                            text: connection.modelData
+                            Accessible.name: qsTr("MCP 连接地址")
+                        }
+                        Button {
+                            text: qsTr("复制 CC Switch 配置")
+                            enabled: page.server.running
+                            onClicked: {
+                                copyFeedback.text = page.server.copyCcSwitchConfig(connection.modelData)
+                                    ? qsTr("已复制，请在电脑端导入并填写令牌")
+                                    : qsTr("复制失败，请检查服务状态")
+                                feedbackTimer.restart()
+                            }
+                        }
+                        Label {
+                            id: copyFeedback
+                            Layout.fillWidth: true
+                            visible: feedbackTimer.running
+                            wrapMode: Text.Wrap
+                        }
+                        Timer {
+                            id: feedbackTimer
+                            interval: 4000
+                        }
                     }
                 }
-                Label { text: qsTr("访问令牌") }
-                McpAccessPanel { Layout.fillWidth: true; mcpServer: page.server }
             }
         }
 

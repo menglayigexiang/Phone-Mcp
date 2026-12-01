@@ -45,6 +45,24 @@ xcrun simctl launch booted com.phonemcp.app
 - `audio_status` 查询状态。常见状态包括 `loading`、`playing`、`finished`、`stopped` 和 `failed`。
 - `audio_stop` 停止播放。播放结束、手动停止、播放失败或 MCP 服务停止时，App 都会释放已上传的音频数据。
 
+## Android Agent 工具
+
+在「App 授权」中授予所需系统权限，后续调用复用已授予的权限。定位、录制和传感器采样受 Android 前后台状态和厂商省电策略影响。
+
+| 工具 | 参数和返回 |
+|---|---|
+| `flashlight_get`、`flashlight_set` | 查询状态，或通过 `enabled` 开关手电筒。 |
+| `audio_speak` | 输入 `text` 和可选的 BCP 47 `language` 标签。返回语音引擎接受的播报 ID。 |
+| `audio_record_start`、`audio_record_stop` | 开始返回 `session_id`。可选最大时长为 1 至 120 秒，默认 30 秒。停止时传入会话 ID，取回 M4A。 |
+| `camera_record_start`、`camera_record_stop` | 开始返回 `session_id`。可选 `facing`、`audio` 和 `max_duration_seconds`，默认后置、无声、15 秒，最大 30 秒。停止时传入会话 ID，取回 MP4。 |
+| `location_get` | 请求一次新定位，返回经纬度、精度和采样时间。 |
+| `phone_numbers_get`、`sim_list` | 查询启用的 SIM／eSIM。系统读不到号码时返回 `number: null`。SIM 清单还包含默认通话、短信和数据订阅。 |
+| `sensors_list` | 枚举 Android 向应用开放的传感器和 ID。服务重启后重新获取 ID。 |
+| `sensors_sample` | 输入 `sensor_ids`、`duration_ms` 和可选 `interval_ms`。返回每路状态、单位和以设备启动时间为基准的纳秒时间戳。 |
+| `sensors_wait_event`、`device_orientation_get` | 按 `sensor_id` 和 `timeout_ms` 等待一次事件，或查询相对磁北的朝向、俯仰和横滚角。 |
+
+录音录像达到最大时长后自动结束。用同一会话 ID 可取回最近一次对应类型的结果，文件保留最多两分钟，上限为 8 MiB。MCP 以嵌入资源返回 Base64 文件，交互历史记录文件摘要。
+
 ## 源码和构建
 
 应用工程统一放在 `src`，包括 C++ 源码、`qml` 界面和 `ios` 打包配置。通过 Qt Creator 打开 `src/CMakeLists.txt`，选择 Qt 6.8 或更高版本的 Android 或 iOS Kit。Qt 安装需包含 Qt Quick、Qt Quick Controls 和 Qt HTTP Server。

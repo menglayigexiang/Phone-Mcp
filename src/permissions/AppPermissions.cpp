@@ -5,16 +5,24 @@
 #include <QTimer>
 #ifdef Q_OS_ANDROID
 #include <QJniObject>
+#include <QOperatingSystemVersion>
 #endif
 
 AppPermissions::AppPermissions(const ToolList &tools, QObject *parent)
     : QObject(parent)
 {
     for (const auto &tool : tools) {
-        if (!tool.permission.isEmpty() && !m_permissionKeys.contains(tool.permission)) {
-            m_permissions.append({tool.permission, tool.permissionLabel, tool.title});
-            m_permissionKeys.insert(tool.permission);
-        }
+        const auto add = [this, &tool](const QString &key, const QString &label) {
+            if (key.isEmpty() || m_permissionKeys.contains(key))
+                return;
+            m_permissions.append({key, label, tool.title});
+            m_permissionKeys.insert(key);
+        };
+        add(tool.permission, tool.permissionLabel);
+        for (const auto &[key, label] : tool.additionalPermissions)
+            add(key, label);
+        for (const auto &[key, label] : tool.optionalPermissions)
+            add(key, label);
     }
 #ifdef Q_OS_ANDROID
     // A headless Android service checks permissions on demand, never opens dialogs.
@@ -41,6 +49,9 @@ AppPermissions::AppPermissions(const ToolList &tools, QObject *parent)
 bool AppPermissions::granted(const QString &key) const
 {
 #ifdef Q_OS_ANDROID
+    if (key == "ACTIVITY_RECOGNITION"
+        && QOperatingSystemVersion::current() < QOperatingSystemVersion::Android10)
+        return true;
     const auto context = QNativeInterface::QAndroidApplication::context();
     const auto permission = QJniObject::fromString(QStringLiteral("android.permission.") + key);
     return context.isValid() && context.callMethod<jint>(
@@ -56,6 +67,10 @@ QString AppPermissions::missingPermission(const Tool &tool) const
 #ifdef Q_OS_ANDROID
     if (!tool.permission.isEmpty() && !granted(tool.permission))
         return tr("缺少%1权限").arg(tool.permissionLabel);
+    for (const auto &[key, label] : tool.additionalPermissions) {
+        if (!granted(key))
+            return tr("缺少%1权限").arg(label);
+    }
 #else
     Q_UNUSED(tool);
 #endif
@@ -97,7 +112,10 @@ void AppPermissions::requestKeys(const QStringList &keys)
     if (keys.isEmpty() || m_requesting)
         return;
     const auto activity = QNativeInterface::QAndroidApplication::context();
-    const auto names = QJniObject::fromString(keys.join(','));
+    auto requested = keys;
+    if (requested.contains("ACCESS_FINE_LOCATION") && !requested.contains("ACCESS_COARSE_LOCATION"))
+        requested.prepend("ACCESS_COARSE_LOCATION");
+    const auto names = QJniObject::fromString(requested.join(','));
     m_requesting = activity.isValid() && activity.callMethod<jboolean>(
         "requestMissing", names.object<jstring>());
     m_feedback = m_requesting ? QString{} : tr("无法打开系统授权弹窗。");

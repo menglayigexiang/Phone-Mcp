@@ -27,6 +27,10 @@ struct Tool
     std::function<QFuture<ToolResult>(const QJsonObject &)> run;
     std::function<void(QJsonObject &)> summarizeArguments;
 
+    QList<QPair<QString, QString>> additionalPermissions;
+    QList<QPair<QString, QString>> optionalPermissions;
+    std::function<void(QJsonObject &)> summarizeResult;
+
     QString name() const { return definition.value("name").toString(); }
 };
 

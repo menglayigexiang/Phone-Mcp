@@ -13,6 +13,11 @@ qt_add_executable(PhoneMcp
     camera/CameraTools.cpp
     sms/SmsTools.cpp
     audio/AudioTools.cpp
+    audio/AudioCaptureTools.cpp
+    camera/CameraControlTools.cpp
+    location/LocationTools.cpp
+    telephony/TelephonyTools.cpp
+    sensors/SensorTools.cpp
 )
 target_include_directories(PhoneMcp PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}"
@@ -53,6 +58,7 @@ if(ANDROID)
         audio/AudioClient.cpp
         camera/CameraChannel.cpp
         sms/SmsService.cpp
+        background/AndroidTools.cpp
         background/AndroidServiceLink.h
         background/AndroidServiceLink.cpp
         audio/AudioService.h

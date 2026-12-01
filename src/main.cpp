@@ -1,7 +1,12 @@
 #include "McpServer.h"
 #include "audio/AudioTools.h"
+#include "audio/AudioCaptureTools.h"
 #include "camera/CameraTools.h"
+#include "camera/CameraControlTools.h"
 #include "sms/SmsTools.h"
+#include "location/LocationTools.h"
+#include "sensors/SensorTools.h"
+#include "telephony/TelephonyTools.h"
 #include "feature-status/FeatureStatus.h"
 #include "history/InteractionHistory.h"
 #include "permissions/AppPermissions.h"
@@ -21,7 +26,7 @@
 #include <QVariant>
 
 static ToolList applicationTools(CameraChannel *camera = nullptr, AudioClient *audio = nullptr,
-                                 bool runSms = false)
+                                 bool executable = false)
 {
     Tool ping{toolDefinition("ping", "Check whether Phone MCP is reachable."),
               QObject::tr("连接检测"), {}, {}, false};
@@ -33,7 +38,12 @@ static ToolList applicationTools(CameraChannel *camera = nullptr, AudioClient *a
     };
     ToolList tools{ping, cameraTool(camera)};
     tools.append(audioTools(audio));
-    tools.append(smsTools(runSms));
+    tools.append(smsTools(executable));
+    tools.append(cameraControlTools(executable));
+    tools.append(audioCaptureTools(executable));
+    tools.append(locationTools(executable));
+    tools.append(telephonyTools(executable));
+    tools.append(sensorTools(executable));
     return tools;
 }
 

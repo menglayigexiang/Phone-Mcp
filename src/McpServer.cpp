@@ -216,20 +216,28 @@ QJsonObject historyEntry(const QHttpServerRequest &request, QJsonObject message,
             {"tool", tool}, {"request", message}};
 }
 
-void completeHistory(InteractionHistory &history, QJsonObject entry, const QHttpServerResponse &response)
+void completeHistory(InteractionHistory &history, QJsonObject entry, const QHttpServerResponse &response,
+                     const ToolList &tools)
 {
     if (entry.isEmpty())
         return;
     auto payload = QJsonDocument::fromJson(response.data()).object();
     auto result = payload.value("result").toObject();
+    if (const auto *tool = findTool(tools, entry.value("tool").toString()); tool && tool->summarizeResult)
+        tool->summarizeResult(result);
     auto content = result.value("content").toArray();
     for (qsizetype i = 0; i < content.size(); ++i) {
         const auto item = content.at(i).toObject();
-        if (item.value("type") != "image" || !item.value("data").isString())
-            continue;
-        content.replace(i, mediaSummary(QStringLiteral("image"), item.value("mimeType").toString(),
-                                        item.value("data").toString()));
-        entry.insert("summary", QObject::tr("????"));
+        if (item.value("type") == "image" && item.value("data").isString()) {
+            content.replace(i, mediaSummary(QStringLiteral("image"), item.value("mimeType").toString(),
+                                            item.value("data").toString()));
+        } else if (item.value("type") == "resource") {
+            const auto resource = item.value("resource").toObject();
+            if (resource.value("blob").isString()) {
+                content.replace(i, mediaSummary(QStringLiteral("resource"), resource.value("mimeType").toString(),
+                                                resource.value("blob").toString()));
+            }
+        }
     }
     if (!content.isEmpty()) {
         result.insert("content", content);
@@ -368,11 +376,11 @@ void McpServer::start()
                                           m_tools, visible, this);
             if (pending) {
                 return pending->then(this, [this, entry = std::move(entry)](QHttpServerResponse response) mutable {
-                    completeHistory(m_history, std::move(entry), response);
+                    completeHistory(m_history, std::move(entry), response, m_tools);
                     return response;
                 });
             }
-            completeHistory(m_history, std::move(entry), response);
+            completeHistory(m_history, std::move(entry), response, m_tools);
             return QtFuture::makeReadyValueFuture(std::move(response));
         }) || !server->bind(listener.get())) {
         m_error = tr("无法注册 MCP 服务。");

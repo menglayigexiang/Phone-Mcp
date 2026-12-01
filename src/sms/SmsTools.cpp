@@ -60,5 +60,7 @@ ToolList smsTools(bool executable)
 #else
     Q_UNUSED(executable);
 #endif
+    list.requiredCapability = "telephony";
+    send.requiredCapability = "telephony";
     return {list, send};
 }

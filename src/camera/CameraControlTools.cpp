@@ -20,12 +20,19 @@ ToolList cameraControlTools(bool executable)
     Tool stop{toolDefinition("camera_record_stop", "Stop video recording and return an embedded MP4 resource (up to 8 MiB).", {
         {"session_id", QJsonObject{{"type", "string"}, {"format", "uuid"}}}
     }, {"session_id"}), QObject::tr("停止录像并取回视频"), "CAMERA", QObject::tr("相机")};
+    Tool recordStatus{toolDefinition("camera_record_status", "Read the state of a video recording session.", {
+        {"session_id", QJsonObject{{"type", "string"}, {"format", "uuid"}}}
+    }, {"session_id"}), {}, "CAMERA", QObject::tr("相机")};
+    get.requiredCapability = "flashlight";
+    set.requiredCapability = "flashlight";
+    start.requiredCapability = "camera";
 #ifdef Q_OS_ANDROID
     if (executable) {
         using namespace AndroidTools;
         constexpr auto bridge = "com/phonemcp/app/camera/CameraBridge";
         const auto torch = worker(1);
         const auto video = worker(1);
+        bindIdQuery(recordStatus, worker(1), bridge, "recordStatus", "session_id");
         const auto flashlight = [bridge](const QJniObject &enabled) {
             return json(QJniObject::callStaticObjectMethod(bridge, "flashlight",
                 "(Landroid/content/Context;Ljava/lang/Boolean;)Ljava/lang/String;",
@@ -68,5 +75,5 @@ ToolList cameraControlTools(bool executable)
 #else
     Q_UNUSED(executable);
 #endif
-    return {get, set, start, stop};
+    return {get, set, start, stop, recordStatus};
 }

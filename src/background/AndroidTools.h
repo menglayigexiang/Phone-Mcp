@@ -28,5 +28,8 @@ Worker worker(int concurrency);
 using Handler = std::function<ToolResult(const QJsonObject &)>;
 void bindWorker(Tool &tool, const Worker &pool, Handler handler);
 
+void bindIdQuery(Tool &tool, const Worker &pool, const char *className,
+                 const char *method, const QString &idField);
+
 }
 #endif

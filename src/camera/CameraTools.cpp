@@ -34,5 +34,6 @@ Tool cameraTool(CameraChannel *channel)
 #else
     Q_UNUSED(channel);
 #endif
+    tool.requiredCapability = "camera";
     return tool;
 }

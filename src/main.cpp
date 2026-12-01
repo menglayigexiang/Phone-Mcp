@@ -7,6 +7,7 @@
 #include "location/LocationTools.h"
 #include "sensors/SensorTools.h"
 #include "telephony/TelephonyTools.h"
+#include "device-capabilities/DeviceCapabilities.h"
 #include "feature-status/FeatureStatus.h"
 #include "history/InteractionHistory.h"
 #include "permissions/AppPermissions.h"
@@ -64,8 +65,9 @@ static int runService(int argc, char **argv)
     }
     CameraChannel camera(link);
     AudioClient audio;
-    const auto tools = applicationTools(&camera, &audio, true);
+    auto tools = applicationTools(&camera, &audio, true);
     AppPermissions permissions(tools);
+    tools.append(DeviceCapabilities::tool(tools, permissions, [&link] { return link.hasVisibleWindow(); }));
     InteractionHistory history;
     McpServer server(permissions, history, tools, link, false);
     QObject::connect(&server, &McpServer::stateChanged, &app, [&] {
@@ -88,8 +90,13 @@ int main(int argc, char *argv[])
 #endif
     QGuiApplication app(argc, argv);
     QCoreApplication::setApplicationName(QStringLiteral("Phone MCP"));
-    const auto tools = applicationTools();
+    auto tools = applicationTools();
     AppPermissions permissions(tools);
+#ifndef Q_OS_ANDROID
+    tools.append(DeviceCapabilities::tool(tools, permissions, [] {
+        return QGuiApplication::applicationState() == Qt::ApplicationActive;
+    }));
+#endif
     InteractionHistory history;
 #ifdef Q_OS_ANDROID
     CameraService camera;

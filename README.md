@@ -63,6 +63,12 @@ xcrun simctl launch booted com.phonemcp.app
 
 录音录像达到最大时长后自动结束。用同一会话 ID 可取回最近一次对应类型的结果，文件保留最多两分钟，上限为 8 MiB。MCP 以嵌入资源返回 Base64 文件，交互历史记录文件摘要。
 
+### 执行状态与设备能力
+
+- `audio_record_status` 和 `camera_record_status` 接收开始录制返回的 `session_id`。状态有 `recording`、`ready`、`failed`、`expired` 和 `unknown`。`ready` 时用对应的 `*_record_stop` 取回文件。
+- `audio_speak_status` 接收 `audio_speak` 返回的 `utterance_id`。状态由 Android 语音引擎回调更新，包括 `queued`、`playing`、`completed`、`failed` 和 `cancelled`。服务重启后，先前的会话或播报 ID 可能返回 `unknown`。
+- `device_capabilities` 无需参数，返回硬件清单以及所有注册工具的状态。每项包含是否出现在 `tools/list`、是否要求打开应用窗口，以及不可用时的原因与恢复动作。状态反映查询时的系统条件，实际调用仍可能受硬件占用或系统后台规则影响。
+
 ## 源码和构建
 
 应用工程统一放在 `src`，包括 C++ 源码、`qml` 界面和 `ios` 打包配置。通过 Qt Creator 打开 `src/CMakeLists.txt`，选择 Qt 6.8 或更高版本的 Android 或 iOS Kit。Qt 安装需包含 Qt Quick、Qt Quick Controls 和 Qt HTTP Server。

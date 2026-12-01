@@ -20,5 +20,6 @@ ToolList locationTools(bool executable)
 #else
     Q_UNUSED(executable);
 #endif
+    location.requiredCapability = "location";
     return {location};
 }

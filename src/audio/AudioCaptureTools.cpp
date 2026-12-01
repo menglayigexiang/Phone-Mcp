@@ -18,12 +18,23 @@ ToolList audioCaptureTools(bool executable)
     Tool stop{toolDefinition("audio_record_stop", "Stop microphone recording and return an embedded AAC/M4A resource.", {
         {"session_id", QJsonObject{{"type", "string"}, {"format", "uuid"}}}
     }, {"session_id"}), QObject::tr("停止录音并取回音频"), "RECORD_AUDIO", QObject::tr("麦克风")};
+    Tool recordStatus{toolDefinition("audio_record_status", "Read the state of an audio recording session.", {
+        {"session_id", QJsonObject{{"type", "string"}, {"format", "uuid"}}}
+    }, {"session_id"}), {}, "RECORD_AUDIO", QObject::tr("麦克风")};
+    Tool speechStatus{toolDefinition("audio_speak_status", "Read the Android speech engine state for an utterance.", {
+        {"utterance_id", QJsonObject{{"type", "string"}, {"format", "uuid"}}}
+    }, {"utterance_id"})};
+    start.requiredCapability = "microphone";
+    speak.requiredCapability = "tts_engine";
 #ifdef Q_OS_ANDROID
     if (executable) {
         using namespace AndroidTools;
         constexpr auto bridge = "com/phonemcp/app/audio/AudioBridge";
         const auto speech = worker(1);
         const auto capture = worker(1);
+        const auto queries = worker(2);
+        bindIdQuery(recordStatus, queries, bridge, "recordStatus", "session_id");
+        bindIdQuery(speechStatus, queries, bridge, "speechStatus", "utterance_id");
         AndroidTools::bindWorker(speak, speech, [bridge](const QJsonObject &args) {
             const auto text = args.value("text").toString();
             const auto language = args.value("language");
@@ -58,5 +69,5 @@ ToolList audioCaptureTools(bool executable)
 #else
     Q_UNUSED(executable);
 #endif
-    return {speak, start, stop};
+    return {speak, start, stop, recordStatus, speechStatus};
 }

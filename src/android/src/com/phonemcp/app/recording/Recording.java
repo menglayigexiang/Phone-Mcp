@@ -14,14 +14,18 @@ import com.phonemcp.app.McpForegroundService;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.UUID;
+import org.json.JSONObject;
 
 public abstract class Recording {
     private static final int MAX_BYTES = 8 * 1024 * 1024;
     private static final long RETAIN_MS = 120000;
     private final Handler timers = new Handler(Looper.getMainLooper());
-    private final Runnable expire = this::discard;
-    private final Runnable deadline = () -> finish(true);
+    private final Runnable expire = this::expireIfDue;
+    private final Map<String, JSONObject> terminal = new LinkedHashMap<>();
+    private long expiresAt;
     private Session active;
     private Session completed;
 
@@ -33,6 +37,8 @@ public abstract class Recording {
         final MediaRecorder recorder;
         long startedMs;
         long durationMs;
+        int maxDurationSeconds;
+        Runnable deadline;
 
         Session(Context context, int serviceTypes, File file, MediaRecorder recorder) {
             this.context = context;
@@ -69,9 +75,11 @@ public abstract class Recording {
             prepare(context, recorder);
             recorder.start();
             session.startedMs = SystemClock.elapsedRealtime();
+            session.maxDurationSeconds = seconds;
+            session.deadline = () -> finishIfCurrent(session, true);
             active = session;
             started = true;
-            timers.postDelayed(deadline, seconds * 1000L);
+            timers.postDelayed(session.deadline, seconds * 1000L);
             return object("session_id", session.id, "max_duration_seconds", seconds).toString();
         } catch (IOException | RuntimeException unavailable) {
             return error("Could not start capture. Open Phone MCP, check permissions and close other apps using the sensor. "
@@ -86,7 +94,22 @@ public abstract class Recording {
         }
     }
 
+    public synchronized String status(String id) {
+        expireIfDue();
+        if (active != null && active.id.equals(id))
+            return object("session_id", id, "status", "recording",
+                "elapsed_ms", SystemClock.elapsedRealtime() - active.startedMs,
+                "max_duration_seconds", active.maxDurationSeconds).toString();
+        if (completed != null && completed.id.equals(id))
+            return object("session_id", id, "status", "ready", "duration_ms", completed.durationMs,
+                "bytes", completed.file.length(),
+                "retention_remaining_ms", Math.max(0, expiresAt - SystemClock.elapsedRealtime())).toString();
+        JSONObject result = terminal.get(id);
+        return result == null ? object("session_id", id, "status", "unknown").toString() : result.toString();
+    }
+
     public synchronized String stop(String id) {
+        expireIfDue();
         if (active != null && active.id.equals(id)) {
             finish(true);
             if (completed == null || !completed.id.equals(id))
@@ -113,17 +136,22 @@ public abstract class Recording {
         Session session = active;
         if (session == null) return;
         active = null;
-        timers.removeCallbacks(deadline);
+        timers.removeCallbacks(session.deadline);
         try {
             session.recorder.stop();
-            if (save) {
+            if (!save) {
+                remember(session.id, "failed", "Android stopped the recording.");
+            } else if (session.file.length() == 0 || session.file.length() > MAX_BYTES) {
+                remember(session.id, "failed", "Recording is empty or exceeds the 8 MiB output limit.");
+            } else {
                 discard();
                 session.durationMs = SystemClock.elapsedRealtime() - session.startedMs;
                 completed = session;
+                expiresAt = SystemClock.elapsedRealtime() + RETAIN_MS;
                 timers.postDelayed(expire, RETAIN_MS);
             }
         } catch (RuntimeException incomplete) {
-            // Android discards recordings that end before the first usable frame.
+            remember(session.id, "failed", "Android could not finalize the recording.");
         } finally {
             closeInput();
             session.recorder.release();
@@ -132,9 +160,20 @@ public abstract class Recording {
         }
     }
 
+    private synchronized void expireIfDue() {
+        if (completed != null && SystemClock.elapsedRealtime() >= expiresAt)
+            discard();
+    }
+
+    private void remember(String id, String status, String reason) {
+        terminal.put(id, object("session_id", id, "status", status, "reason", reason));
+        if (terminal.size() > 128) terminal.remove(terminal.keySet().iterator().next());
+    }
+
     private synchronized void discard() {
         timers.removeCallbacks(expire);
         if (completed != null) {
+            remember(completed.id, "expired", "This recording is no longer retained.");
             completed.file.delete();
             completed = null;
         }

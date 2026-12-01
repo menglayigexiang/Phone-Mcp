@@ -30,6 +30,7 @@ struct Tool
     QList<QPair<QString, QString>> additionalPermissions;
     QList<QPair<QString, QString>> optionalPermissions;
     std::function<void(QJsonObject &)> summarizeResult;
+    QString requiredCapability;
 
     QString name() const { return definition.value("name").toString(); }
 };

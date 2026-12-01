@@ -3,6 +3,7 @@
 #include <QCoreApplication>
 #include <QJsonDocument>
 #include <QPromise>
+#include <QUuid>
 
 namespace AndroidTools {
 
@@ -78,6 +79,19 @@ void bindWorker(Tool &tool, const Worker &pool, Handler handler)
         }
         return future;
     };
+}
+
+void bindIdQuery(Tool &tool, const Worker &pool, const char *className,
+                 const char *method, const QString &idField)
+{
+    bindWorker(tool, pool, [className, method, idField](const QJsonObject &args) {
+        const QUuid id(args.value(idField).toString());
+        if (args.size() != 1 || id.isNull())
+            return ToolResult::invalid(QStringLiteral("Expected a UUID as %1").arg(idField));
+        const auto key = QJniObject::fromString(id.toString(QUuid::WithoutBraces));
+        return json(QJniObject::callStaticObjectMethod(className, method,
+            "(Ljava/lang/String;)Ljava/lang/String;", key.object<jstring>()));
+    });
 }
 
 }

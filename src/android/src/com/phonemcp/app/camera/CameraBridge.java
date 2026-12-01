@@ -59,6 +59,7 @@ public final class CameraBridge extends Recording {
     }
 
     public static String finish(String id) { return video.stop(id); }
+    public static String recordStatus(String id) { return video.status(id); }
 
     public static void shutdown() {
         video.close();

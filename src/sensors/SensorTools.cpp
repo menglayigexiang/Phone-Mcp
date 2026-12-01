@@ -90,5 +90,9 @@ ToolList sensorTools(bool executable)
 #else
     Q_UNUSED(executable);
 #endif
+    list.requiredCapability = "sensors";
+    sample.requiredCapability = "sensors";
+    wait.requiredCapability = "sensors";
+    orientation.requiredCapability = "sensors";
     return {list, sample, wait, orientation};
 }

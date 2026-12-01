@@ -25,5 +25,7 @@ ToolList telephonyTools(bool executable)
 #else
     Q_UNUSED(executable);
 #endif
+    numbers.requiredCapability = "telephony";
+    sims.requiredCapability = "telephony";
     return {numbers, sims};
 }

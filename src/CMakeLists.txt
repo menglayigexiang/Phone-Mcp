@@ -18,6 +18,7 @@ qt_add_executable(PhoneMcp
     location/LocationTools.cpp
     telephony/TelephonyTools.cpp
     sensors/SensorTools.cpp
+    device-capabilities/DeviceCapabilities.cpp
 )
 target_include_directories(PhoneMcp PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}"
